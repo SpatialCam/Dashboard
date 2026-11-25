@@ -1,1 +1,85 @@
 # Dashboard
+
+SpatialCam 의 웹 대시보드. 집에 둔 엣지 카메라가 감지한 사람·상황을 브라우저(폰 우선)에서 확인하고, 처음 보는 사람에게 이름을 붙이고, 넘어짐 같은 이벤트를 영상으로 다시 본다. 변경은 서버 푸시(SSE)로 열려 있는 모든 화면에 즉시 반영된다.
+
+네이티브 앱이 아니라 웹 앱이다. 빌드 결과물은 [Server](https://github.com/SpatialCam/Server) 가 같은 출처(same-origin)에서 서빙한다.
+
+## 기능
+
+| 화면 | 하는 일 |
+|---|---|
+| 가입 · 로그인 | 아이디·비밀번호(15~20자), 개인정보(얼굴 특징 정보) 처리 동의 |
+| 비밀번호 찾기 | 내 카메라의 ID + 기기에 인쇄된 기기 비밀번호로 본인 확인 → 새 비밀번호 |
+| 카메라 | 기기에 인쇄된 카메라 ID + 기기 비밀번호로 내 계정에 등록, 내 카메라 목록 |
+| 후보 | 아직 이름이 없는 사람(Unknown) 카드. 여러 장을 한 사람으로 묶어 이름 등록, "혹시 ○○?" 제안 |
+| 등록된 사람 | 이름 변경 · 삭제 (삭제는 엣지 카메라에서도 지워진다) |
+| 이벤트 피드 | 넘어짐 등 이벤트 목록과 클립 재생, 안 읽음 표시 · 배지 (기기 간 공유) |
+
+- 사용자는 **자기 카메라의 데이터만** 본다 (서버가 강제).
+- 실시간: 새 후보, 썸네일 도착, 사람 등록·변경, 새 이벤트, 클립 도착이 다른 기기 화면에도 바로 반영된다.
+
+<!-- TODO(4d-4): 화면 스크린샷 -->
+
+## 기술 스택
+
+- Vite + React + TypeScript
+- 서버 통신: `fetch` (같은 출처 `/api/...`), `EventSource` (SSE `/api/stream`)
+- 스타일: 빌드 타임에 `.css` 로 추출되는 방식만 (CSP 때문 — 아래 보안 참고)
+
+## 구조
+
+```
+<부모 디렉터리>/
+├── spatialcam-server/      ← SpatialCam/Server
+└── spatialcam-dashboard/   ← 이 레포
+```
+
+두 레포를 같은 부모 디렉터리에 나란히 clone 한다. Server 빌드가 `../spatialcam-dashboard/dist` 를 jar 의 `static/` 에 넣어 Spring 이 서빙하므로 별도 웹 서버·CORS 가 없다.
+
+<!-- TODO(4d-3): src/ 디렉터리 구성 -->
+
+## 개발 · 빌드
+
+```bash
+npm ci
+npm run dev        # Vite 개발 서버. /api 는 http://localhost:8080 (Server bootRun) 으로 프록시
+npm run build      # dist/ 생성 (커밋하지 않음)
+```
+
+실제 화면 확인(보안 헤더 포함)은 Server 가 서빙하는 경로로:
+
+```bash
+npm run build
+cd ../spatialcam-server && ./gradlew bootRun    # http://localhost:8080
+```
+
+> Vite 개발 서버가 내준 HTML 에는 서버의 Content-Security-Policy 가 붙지 않는다. CSP 호환성은 반드시 위 경로로 확인한다.
+
+같은 와이파이의 폰에서 `http://<노트북IP>:8080` 으로 볼 때는 서버를 `AUTH_COOKIE_SECURE=false`, `S3_PUBLIC_ENDPOINT=http://<노트북IP>:9000` 으로 띄운다 (http 에서는 Secure 쿠키가 저장되지 않는다 — 개발 환경 한정).
+
+## 보안 설계
+
+서버가 정책을 강제하고, 대시보드도 그에 맞춰 만든다 — 프론트 실수가 있어도 서버 정책이 피해를 막는 두 겹 구조.
+
+| 위협 | 대응 |
+|---|---|
+| XSS 로 토큰 탈취 | 인증 토큰은 **HttpOnly 쿠키**에만 — JS 가 읽을 수 없다. localStorage 등에 인증 정보를 두지 않는다 |
+| XSS 실행 | 서버 데이터는 텍스트로만 렌더 (`innerHTML` 류 금지). 서버의 **CSP** 가 인라인 스크립트·외부 스크립트·런타임 스타일 주입을 차단 |
+| CSRF | 쿠키 `SameSite=Strict` + CSRF 토큰(`XSRF-TOKEN` 쿠키 → `X-XSRF-TOKEN` 헤더) |
+| 남의 데이터 접근 | 서버가 카메라 소유자 기준으로 거른다 (남의 것은 404) |
+| 서명 링크 유출 | 썸네일·클립은 10분짜리 서명 링크로 스토리지에서 직접 받는다. 만료 시 목록을 다시 받아 갱신 |
+
+- SSE 신호에는 "무엇이 바뀌었다" 는 식별자만 실린다. 내용은 항상 REST 로 다시 받는다 (notify-then-fetch).
+- 서비스 워커·PWA 는 쓰지 않는다 (서명 링크·인증 흐름과 캐시가 얽히지 않게).
+
+## 서버 API
+
+계약은 Server 레포 코드가 기준이다. 요약: 계정 `/api/auth/*`, 카메라 `/api/cameras`, 후보 `/api/unknowns`, 사람 `/api/profiles`, 이벤트 `/api/events`, 실시간 `/api/stream`.
+
+## 관련 저장소
+
+- [SpatialCam org page](https://github.com/SpatialCam) — 전체 시스템 개요
+- [Server](https://github.com/SpatialCam/Server) — 백엔드 (이 대시보드를 서빙)
+- [Edge](https://github.com/SpatialCam/Edge) — 엣지 카메라 파이프라인
+- [Proto](https://github.com/SpatialCam/Proto) — 공유 gRPC 스키마
+- [Docs](https://github.com/SpatialCam/Docs) — 설계 문서

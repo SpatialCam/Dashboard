@@ -18,7 +18,18 @@ const KNOWN_DETAILS: Record<string, string> = {
   'invalid camera id or device secret': '카메라 ID 또는 기기 비밀번호가 올바르지 않습니다.',
   "cameraId must be 1-64 characters of letters, digits, '.', '_', ':' or '-'": '카메라 ID 형식이 올바르지 않습니다 (영문·숫자·. _ : - 1~64자).',
   'username and password are required': '아이디와 비밀번호를 입력해 주세요.',
+  'name is required': '이름을 입력해 주세요.',
+  'name must be at most 50 characters': '이름은 50자 이하로 입력해 주세요.',
+  'unknownEventIds is required': '후보를 하나 이상 선택해 주세요.',
+  'unknownEventIds must not contain blanks': '선택한 후보 정보가 올바르지 않습니다. 목록을 새로 고친 뒤 다시 시도해 주세요.',
+  'at most 50 unknowns per request': '한 번에 최대 50개까지 선택할 수 있습니다.',
 };
+
+/** 뒤에 id 목록이 붙는 문구 (앞부분으로 판별). */
+const KNOWN_DETAIL_PATTERNS: [RegExp, string][] = [
+  [/^unknowns from different cameras cannot be merged/, '같은 카메라의 후보끼리만 한 사람으로 묶을 수 있습니다.'],
+  [/^unknown \S+ is from camera /, '이 사람과 다른 카메라의 후보는 붙일 수 없습니다.'],
+];
 
 export const MESSAGES = {
   network: '서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
@@ -36,6 +47,9 @@ export function translateDetail(detail: string | null): string {
   if (!detail) return MESSAGES.badRequest;
   const known = KNOWN_DETAILS[detail];
   if (known) return known;
+  for (const [pattern, text] of KNOWN_DETAIL_PATTERNS) {
+    if (pattern.test(detail)) return text;
+  }
   return detail.length <= 200 ? detail : MESSAGES.badRequest;
 }
 

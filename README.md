@@ -42,14 +42,22 @@ src/
 ├── App.tsx               세션 상태 기계: me 로 로그인 여부 확인 → 로그인/가입/비밀번호 찾기 | 운영자 안내 | Shell
 ├── api/
 │   ├── client.ts         REST 단일 통로: same-origin, CSRF 헤더, 403 → 토큰 재발급 후 1회 재시도, 401 → 로그인 화면
-│   ├── endpoints.ts      /api/auth/*, /api/cameras 호출
+│   ├── endpoints.ts      /api/auth/*, /api/cameras, /api/unknowns, /api/profiles, /api/events 호출
 │   └── types.ts          서버 응답 타입 (Server 컨트롤러 record 와 맞춤)
 ├── realtime/
 │   ├── stream.ts         EventSource 하나 (앱 전체), 연결 상태, CLOSED 시 me 확인 → 로그인 화면 / 백오프 재연결
 │   └── StreamContext.tsx useStreamRefresh (신호·재연결 시 debounce 재조회), useStreamSignal, useStreamStatus
-├── lib/                  계정 규칙(서버와 같은 기준), 오류 문구, 해시 라우팅, 시각 형식, 미디어 URL 스킴 검사
-├── components/           토스트, 폼 메시지·빈 상태·오류 상태, 비밀번호 규칙 안내
-├── screens/              auth/(로그인·가입·비밀번호 찾기), Shell(상단바·탭), 카메라, 후보·사람·이벤트
+├── lib/
+│   ├── useResource.ts    목록 조회 공통 훅 (옛 응답 버림, 재조회 실패 시 기존 목록 유지)
+│   ├── useSignedSrc.ts   서명 링크 처리: http(s)만, 같은 객체는 8분간 링크 재사용, 만료 시 항목당 1회 재조회
+│   └── …                 계정 규칙(서버와 같은 기준), 오류 문구, 해시 라우팅, 시각 형식, 미디어 URL 스킴 검사
+├── components/           토스트, 대화상자(<dialog>), 서명 링크 이미지, 폼 메시지·빈 상태·오류 상태, 비밀번호 규칙 안내
+├── screens/
+│   ├── Shell.tsx         상단바·탭·연결 상태·안 읽음 배지 (SSE·재연결·1분 주기·탭 복귀 시 갱신)
+│   ├── CandidatesScreen  후보 카드, 다중 선택 → 이름 붙이기 / 기존 사람에 붙이기, "혹시 ○○?" 제안
+│   ├── ProfilesScreen    등록된 사람: 이름 변경, 삭제(확인 단계)
+│   ├── EventsScreen      이벤트 피드: 안 읽음 강조, 읽음 지점(seen), 더 보기, 클립 재생(감지 시점부터)
+│   └── auth/, CamerasScreen, AdminBlocked
 └── styles.css            전역 스타일 (빌드 시 /assets/*.css 로 추출)
 scripts/check-forbidden.mjs  빌드 전 금지 API 검사 (innerHTML·eval·localStorage·인라인 스타일 등)
 ```

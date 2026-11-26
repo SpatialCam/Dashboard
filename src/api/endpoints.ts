@@ -1,5 +1,5 @@
 import { request, requestWithStatus } from './client';
-import type { Camera, Me, RecoveryResult } from './types';
+import type { Camera, FeedEvent, Me, Profile, RecoveryResult, Unknown } from './types';
 
 /** 계정 (/api/auth/*). login·signup·recovery·password-reset 은 공개 경로라 401 이 "로그인 만료" 가 아니다. */
 export const authApi = {
@@ -50,4 +50,44 @@ export const cameraApi = {
     });
     return { camera: res.data, newlyClaimed: res.status === 201 };
   },
+};
+
+/** 후보 (/api/unknowns, USER) — 아직 이름이 없는 사람, 최근 감지 순. */
+export const unknownApi = {
+  list: (limit: number, signal?: AbortSignal) => request<Unknown[]>(`/api/unknowns?limit=${limit}`, { signal }),
+};
+
+/** 등록된 사람 (/api/profiles, USER). 남의 것·없는 것은 404 로 구분 없이 온다. */
+export const profileApi = {
+  list: (signal?: AbortSignal) => request<Profile[]>('/api/profiles', { signal }),
+
+  /** 같은 카메라의 후보 여러 개를 한 사람으로 묶어 등록. */
+  register: (name: string, unknownEventIds: string[]) =>
+    request<Profile>('/api/profiles', { method: 'POST', body: { name, unknownEventIds } }),
+
+  rename: (profileId: string, name: string) =>
+    request<Profile>(`/api/profiles/${encodeURIComponent(profileId)}`, { method: 'PATCH', body: { name } }),
+
+  attach: (profileId: string, unknownEventIds: string[]) =>
+    request<Profile>(`/api/profiles/${encodeURIComponent(profileId)}/unknowns`, {
+      method: 'POST',
+      body: { unknownEventIds },
+    }),
+
+  remove: (profileId: string) =>
+    request<void>(`/api/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' }),
+};
+
+/** 이벤트 피드 (/api/events, USER). 최신순, before(서버가 준 occurredAt 그대로)로 더 보기. */
+export const eventApi = {
+  list: (limit: number, before: string | null, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before) query.set('before', before);
+    return request<FeedEvent[]>(`/api/events?${query.toString()}`, { signal });
+  },
+
+  unreadCount: (signal?: AbortSignal) => request<{ count: number }>('/api/events/unread-count', { signal }),
+
+  /** 읽음 지점: 화면에 실제로 보여 준 가장 최신 항목의 eventId (현재 시각이 아니다). */
+  seen: (lastEventId: string) => request<void>('/api/events/seen', { method: 'POST', body: { lastEventId } }),
 };

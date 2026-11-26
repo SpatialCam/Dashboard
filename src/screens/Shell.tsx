@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { authApi, cameraApi } from '../api/endpoints';
+import { authApi, cameraApi, eventApi } from '../api/endpoints';
 import { ROLE_USER, type Camera, type Me } from '../api/types';
 import { useToast } from '../components/Toasts';
 import { ErrorState, Spinner } from '../components/ui';
@@ -127,6 +127,29 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     if (guided && !isTabRoute(route)) navigate('candidates', { replace: true });
   }, [guided, route, navigate]);
 
+  // ---- 안 읽음 배지: 로그인 직후·SSE (재)연결·event.created 마다 다시 받는다 ----
+  // 다른 기기에서 읽음 처리한 것은 신호가 없으므로, 이 탭이 다시 보일 때와 1분마다도 확인한다.
+  const [unread, setUnread] = useState(0);
+  const reloadUnread = useCallback(async () => {
+    try {
+      const { count } = await eventApi.unreadCount();
+      setUnread(count);
+    } catch {
+      // 배지는 보조 정보 — 실패해도 화면을 막지 않는다 (401 은 client 가 로그인 화면으로 보낸다)
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadUnread();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void reloadUnread();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [reloadUnread]);
+
+  useStreamRefresh(['event.created'], () => void reloadUnread(), { intervalMs: 60_000 });
+
   useStreamSignal((signal) => {
     const camera = typeof signal.data.cameraId === 'string' ? signal.data.cameraId : null;
     const where = camera ? ` (카메라 ${camera})` : '';
@@ -160,7 +183,7 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
   } else if (active === 'profiles') {
     content = <ProfilesScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
   } else {
-    content = <EventsScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
+    content = <EventsScreen hasCameras={hasCameras} onGoCameras={goCameras} onSeen={() => void reloadUnread()} />;
   }
 
   return (
@@ -189,10 +212,20 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
             className={`tab${active === t.route ? ' tab--active' : ''}`}
             aria-current={active === t.route ? 'page' : undefined}
           >
-            <svg className="tab__icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d={t.icon} />
-            </svg>
+            <span className="tab__icon-wrap">
+              <svg className="tab__icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d={t.icon} />
+              </svg>
+              {t.route === 'events' && unread > 0 ? (
+                <span className="tab__badge" aria-hidden="true">
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              ) : null}
+            </span>
             <span className="tab__label">{t.label}</span>
+            {t.route === 'events' && unread > 0 ? (
+              <span className="visually-hidden">, 안 읽은 이벤트 {unread}개</span>
+            ) : null}
           </a>
         ))}
       </nav>

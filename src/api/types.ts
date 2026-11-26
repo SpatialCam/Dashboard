@@ -21,11 +21,15 @@ export interface Camera {
 
 /**
  * GET /api/unknowns — UnknownController.SuggestionView.
- * name 이 있으면 서버에 등록된 사람, null 이면 엣지 로컬 id(다른 unknown-N)와 비슷하다는 뜻.
+ * name 이 있으면 등록된 사람(profileId 는 서버 프로필 id) — 엣지가 로컬 id 로 보냈어도 서버가 풀어서 준다.
+ * name 이 null 이고 localId 가 있으면 아직 이름 없는 다른 후보(같은 카메라의 unknown-N)와 비슷하다는 뜻.
+ * 둘 다 null 이면 삭제된 사람을 가리킨 제안이다.
  */
 export interface Suggestion {
   profileId: string;
   name: string | null;
+  /** 엣지가 로컬 id 로 보냈으면 그 id (풀렸든 아니든). 서버 프로필 id 로 직접 보냈으면 null */
+  localId: string | null;
   score: number;
 }
 
@@ -72,6 +76,19 @@ export interface FeedEvent {
   personName: string | null;
   clip: Clip | null;
   unread: boolean;
+  /** 장면에 함께 있던 대상 (주체 제외, 서버 순서). 없으면 빈 배열 */
+  companions: Companion[];
+}
+
+/**
+ * EventController.CompanionView. classId 는 COCO id (0 사람, 15 고양이, 16 개).
+ * 사람이 아니거나 미해석이면 localId·personName 이 null. profileId 는 등록된(삭제 안 된) 사람일 때만.
+ */
+export interface Companion {
+  classId: number;
+  localId: string | null;
+  profileId: string | null;
+  personName: string | null;
 }
 
 export const ROLE_ADMIN = 'ROLE_ADMIN';

@@ -1129,6 +1129,12 @@ input {
   color: var(--text-muted);
 }
 
+.ev__with {
+  font-size: 0.85rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 .ev__desc {
   display: -webkit-box;
   overflow: hidden;

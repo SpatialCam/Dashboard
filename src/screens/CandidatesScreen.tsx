@@ -134,27 +134,23 @@ function Candidates() {
   } else {
     const data = unknowns.state.data;
     const byLocalId = new Map(data.map((u) => [`${u.cameraId}\u0000${u.localId}`, u]));
-    // 엣지가 아직 갤러리를 동기화하기 전이면 제안이 로컬 id(unknown-N)로 온다. 그 로컬 id 가 이미 등록된 사람에
-    // 묶여 있으면 그 사람으로 보여 준다 ("혹시 ○○?").
-    const profileByLocalId = new Map<string, Profile>(
-      profileList.flatMap((p) => p.localIds.map((localId): [string, Profile] => [`${p.cameraId}\u0000${localId}`, p])),
-    );
     body = (
       <>
         <RefreshError message={unknowns.state.refreshError} onRetry={() => void unknowns.reload()} />
         <ul className="cand-grid">
           {data.map((u) => {
+            // 서버가 엣지 로컬 id 를 등록된 사람으로 풀어 name 을 채워 준다. name 이 없고 localId 가 있으면 아직
+            // 이름 없는 다른 후보와 비슷하다는 뜻(같은 카메라). 둘 다 없으면 삭제된 사람 → 제안을 보여 주지 않는다.
             const s = u.suggestion;
-            const localKey = s ? `${u.cameraId}\u0000${s.profileId}` : '';
-            const known = s && !s.name ? profileByLocalId.get(localKey) : undefined;
             const suggestion: Suggested | null = !s
               ? null
               : s.name
                 ? { profileId: s.profileId, name: s.name }
-                : known
-                  ? { profileId: known.profileId, name: known.name }
-                  : { profileId: s.profileId, name: null };
-            const similar = suggestion && !suggestion.name ? byLocalId.get(localKey) : undefined;
+                : s.localId
+                  ? { profileId: s.profileId, name: null }
+                  : null;
+            const similar =
+              s && !s.name && s.localId ? byLocalId.get(`${u.cameraId}\u0000${s.localId}`) : undefined;
             return (
               <CandidateCard
                 key={u.eventId}

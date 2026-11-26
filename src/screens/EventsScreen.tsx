@@ -11,6 +11,8 @@ import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenPr
 /** 한 번에 받는 개수와, 재조회 때 다시 받는 최대 개수 (서버 상한 200). */
 const PAGE = 50;
 const MAX_REFRESH = 200;
+/** seen 한 번에 보내는 id 최대 개수 (서버 MAX_SEEN_IDS). */
+const MAX_SEEN_IDS = 200;
 
 interface TypeInfo {
   label: string;
@@ -40,10 +42,32 @@ function typeInfo(e: FeedEvent): TypeInfo {
   }
 }
 
+/** 주체의 사람 표시. 사람이 아닌 주체(고양이·개 등)는 서버가 localId·personName 을 null 로 준다 → 표시 없음. */
 function personLabel(e: FeedEvent): string | null {
   if (e.personName) return e.personName;
   if (e.localId) return '미등록 사람';
   return null;
+}
+
+/** 함께 있던 대상의 종류 이름 (엣지 판정 대상: COCO 0 사람, 15 고양이, 16 개). */
+function className(classId: number): string {
+  switch (classId) {
+    case 0:
+      return '사람';
+    case 15:
+      return '고양이';
+    case 16:
+      return '강아지';
+    default:
+      return '기타 대상';
+  }
+}
+
+/** "함께: 엄마, unknown-40, 강아지" — 등록 이름 → 미등록 사람의 로컬 id → 종류 이름. 서버 순서 그대로. */
+function companionsLabel(e: FeedEvent): string | null {
+  const list = e.companions ?? [];
+  if (list.length === 0) return null;
+  return list.map((c) => c.personName ?? c.localId ?? className(c.classId)).join(', ');
 }
 
 function time(e: FeedEvent): number {
@@ -160,31 +184,39 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     }
   }
 
-  // ---- 읽음 지점: 화면에 실제로 보여 준 가장 최신 항목의 eventId 를 보낸다 (현재 시각이 아니라) ----
-  const topId = feed.status === 'ready' ? (feed.items[0]?.eventId ?? null) : null;
-  const topRef = useRef<string | null>(null);
-  const lastSent = useRef<string | null>(null);
+  // ---- 읽음 지점: 화면에 보여 준 안 읽은 항목들의 id 를 보낸다 (맨 위 하나가 아니라) ----
+  // 서버 지점은 수신 시각 기준이라, 맨 위 항목만 보내면 늦게 도착한 옛 이벤트가 계속 안 읽음으로 남는다.
+  // 새 안 읽은 항목이 목록에 들어올 때마다(재조회·더 보기) 아직 안 보낸 것만 보낸다.
+  const sentIds = useRef(new Set<string>());
   const onSeenRef = useRef(onSeen);
   onSeenRef.current = onSeen;
 
   const sendSeen = useCallback(() => {
-    const id = topRef.current;
     // 탭이 백그라운드면 "보여 준" 것이 아니다 → 다시 보일 때 보낸다
-    if (!id || document.visibilityState !== 'visible' || lastSent.current === id) return;
-    lastSent.current = id;
+    if (document.visibilityState !== 'visible') return;
+    const ids = itemsRef.current
+      .filter((e) => e.unread && !sentIds.current.has(e.eventId))
+      .slice(0, MAX_SEEN_IDS)
+      .map((e) => e.eventId);
+    if (ids.length === 0) return;
+    for (const id of ids) sentIds.current.add(id);
     eventApi
-      .seen(id)
-      .then(() => onSeenRef.current())
+      .seen(ids)
+      .then(() => {
+        onSeenRef.current();
+        sendSeen(); // 200개를 넘게 보여 줬으면 나머지
+      })
       .catch((err: unknown) => {
-        // 404: 그사이 사라진 이벤트, 401: 로그인 화면으로 감 → 다음 재조회에서 새 맨 위 항목으로 다시 시도
-        if (!isStatus(err, 401)) lastSent.current = null;
+        // 401: 로그인 화면으로 감. 400: 다시 보내도 같다.
+        // 404(그사이 모두 사라짐)·네트워크·5xx: 다음 재조회 때 목록에 남아 있는 것만 다시 보낸다.
+        if (isStatus(err, 401) || isStatus(err, 400)) return;
+        for (const id of ids) sentIds.current.delete(id);
       });
   }, []);
 
   useEffect(() => {
-    topRef.current = topId;
     sendSeen();
-  }, [topId, sendSeen]);
+  }, [feed, sendSeen]);
 
   useEffect(() => {
     const onVisible = () => sendSeen();
@@ -252,6 +284,7 @@ interface ItemProps {
 function FeedItem({ event: e, highlight, open, onToggle, onExpired }: ItemProps) {
   const info = typeInfo(e);
   const person = personLabel(e);
+  const companions = companionsLabel(e);
   const panelId = `ev-panel-${e.eventId}`;
   return (
     <li className={`ev ev--${info.tone}${highlight ? ' ev--unread' : ''}${open ? ' ev--open' : ''}`}>
@@ -270,6 +303,7 @@ function FeedItem({ event: e, highlight, open, onToggle, onExpired }: ItemProps)
             {formatDateTime(e.occurredAt)}
             {person ? <> · {person}</> : null} · <span className="mono">{e.cameraId}</span>
           </span>
+          {companions ? <span className="ev__with">함께: {companions}</span> : null}
           {e.description ? <span className="ev__desc">{e.description}</span> : null}
         </span>
         <span className="ev__side">

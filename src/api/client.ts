@@ -1,0 +1,161 @@
+/**
+ * 서버 REST 호출의 단일 통로. 모든 화면은 이 파일의 request() 만 쓴다.
+ *
+ * - 같은 출처 상대 경로 `/api/...` 만 허용 (CORS 없음, 서버 주소를 번들에 넣지 않음).
+ * - 인증은 HttpOnly 쿠키(spatialcam_token) — JS 는 토큰을 보지도, 저장하지도 않는다.
+ * - CSRF: `XSRF-TOKEN` 쿠키 값을 상태 변경 요청(POST·PATCH·DELETE)의 `X-XSRF-TOKEN` 헤더로 되돌려 보낸다.
+ *   403 이면 `GET /api/auth/me` 로 토큰을 새로 받고 1회만 재시도한다.
+ * - 오류는 ApiError(status, detail) / NetworkError 로 통일. 401 은 등록된 핸들러(로그인 화면 전환)를 부른다.
+ */
+
+export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+/** 서버가 응답한 오류 (RFC 9457 ProblemDetail 의 detail 을 텍스트로만 보관). */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail: string | null;
+
+  constructor(status: number, detail: string | null) {
+    super(`HTTP ${status}`);
+    this.name = 'ApiError';
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+/** 서버에 닿지 못함 (오프라인, 서버 꺼짐 등). */
+export class NetworkError extends Error {
+  constructor() {
+    super('network error');
+    this.name = 'NetworkError';
+  }
+}
+
+export interface RequestOptions {
+  method?: HttpMethod;
+  body?: unknown;
+  /** false 면 401 에서 로그인 화면으로 보내지 않는다 (me·login 처럼 401 이 정상 응답인 경우). */
+  redirectOn401?: boolean;
+  /** true 면 성공 응답 본문을 읽지 않는다 (login: 본문의 토큰은 무시 — 보안 규칙 6.1). */
+  discardBody?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface ApiResponse<T> {
+  status: number;
+  data: T;
+}
+
+const CSRF_COOKIE = 'XSRF-TOKEN';
+const CSRF_HEADER = 'X-XSRF-TOKEN';
+const ME_PATH = '/api/auth/me';
+
+let unauthorizedHandler: () => void = () => {};
+
+/** 401(로그인 만료·로그아웃됨) 때 부를 함수. App 이 등록한다. */
+export function setUnauthorizedHandler(handler: () => void): void {
+  unauthorizedHandler = handler;
+}
+
+/** 서버가 준 CSRF 쿠키 값 (JS 로 읽기만 한다 — 쓰지 않는다). */
+function readCsrfToken(): string | null {
+  for (const part of document.cookie.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === CSRF_COOKIE) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function assertApiPath(path: string): void {
+  if (!path.startsWith('/api/')) {
+    throw new Error(`API path must be same-origin /api/...: ${path}`);
+  }
+}
+
+async function send(path: string, opts: RequestOptions): Promise<Response> {
+  const method = opts.method ?? 'GET';
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (method !== 'GET') {
+    const token = readCsrfToken();
+    if (token) headers[CSRF_HEADER] = token;
+  }
+  try {
+    return await fetch(path, {
+      method,
+      headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: opts.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    throw new NetworkError();
+  }
+}
+
+/** `me` 를 호출하면 서버가 XSRF-TOKEN 쿠키를 (재)발급한다. 결과는 쓰지 않는다. */
+async function refreshCsrfToken(): Promise<void> {
+  try {
+    await fetch(ME_PATH, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+  } catch {
+    // 재시도 요청이 NetworkError 로 다시 드러난다
+  }
+}
+
+/** ProblemDetail 의 detail 만 문자열로 꺼낸다. 다른 필드·HTML 은 쓰지 않는다. */
+async function readDetail(res: Response): Promise<string | null> {
+  const type = res.headers.get('Content-Type') ?? '';
+  if (!type.includes('json')) return null;
+  try {
+    const body: unknown = await res.json();
+    if (body && typeof body === 'object' && 'detail' in body) {
+      const detail = (body as { detail: unknown }).detail;
+      return typeof detail === 'string' ? detail : null;
+    }
+  } catch {
+    // 본문이 JSON 이 아님
+  }
+  return null;
+}
+
+export async function requestWithStatus<T>(path: string, opts: RequestOptions = {}): Promise<ApiResponse<T>> {
+  assertApiPath(path);
+  const method = opts.method ?? 'GET';
+  let res = await send(path, opts);
+
+  // 상태 변경 요청의 403 = CSRF 토큰 없음/불일치일 수 있다 → 토큰 새로 받고 1회만 재시도.
+  // 재시도도 403 이면 권한 문제(운영자 계정 등)로 보고 그대로 올린다.
+  if (res.status === 403 && method !== 'GET') {
+    await refreshCsrfToken();
+    res = await send(path, opts);
+  }
+
+  if (!res.ok) {
+    const detail = await readDetail(res);
+    if (res.status === 401 && opts.redirectOn401 !== false) unauthorizedHandler();
+    throw new ApiError(res.status, detail);
+  }
+
+  if (opts.discardBody || res.status === 204) {
+    return { status: res.status, data: undefined as T };
+  }
+  const type = res.headers.get('Content-Type') ?? '';
+  if (!type.includes('json')) {
+    return { status: res.status, data: undefined as T };
+  }
+  return { status: res.status, data: (await res.json()) as T };
+}
+
+export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  return (await requestWithStatus<T>(path, opts)).data;
+}

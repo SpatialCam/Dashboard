@@ -1,0 +1,203 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { authApi, cameraApi } from '../api/endpoints';
+import { ROLE_USER, type Camera, type Me } from '../api/types';
+import { useToast } from '../components/Toasts';
+import { ErrorState, Spinner } from '../components/ui';
+import { isStatus, errorMessage } from '../lib/errors';
+import { StreamClient, type StreamStatus } from '../realtime/stream';
+import { StreamProvider, useStreamRefresh, useStreamSignal, useStreamStatus } from '../realtime/StreamContext';
+import { CamerasScreen } from './CamerasScreen';
+import { CandidatesScreen } from './CandidatesScreen';
+import { EventsScreen } from './EventsScreen';
+import { ProfilesScreen } from './ProfilesScreen';
+
+export type CamerasState =
+  | { status: 'loading' }
+  | { status: 'ready'; list: Camera[] }
+  | { status: 'error'; message: string };
+
+const TABS = [
+  { route: 'candidates', label: '후보', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0' },
+  { route: 'profiles', label: '등록된 사람', icon: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9a6 6 0 0 1 12 0m2-9 2 2 4-4' },
+  { route: 'events', label: '이벤트', icon: 'M12 8v5m0 3h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z' },
+  { route: 'cameras', label: '카메라', icon: 'M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm9 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z' },
+] as const;
+
+type TabRoute = (typeof TABS)[number]['route'];
+
+function isTabRoute(route: string): route is TabRoute {
+  return TABS.some((t) => t.route === route);
+}
+
+interface Props {
+  me: Me;
+  route: string;
+  navigate: (route: string, opts?: { replace?: boolean }) => void;
+  onLogout: () => Promise<void>;
+  onUnauthorized: () => void;
+}
+
+/**
+ * 로그인한 USER 의 화면 틀. 여기서 앱 전체의 EventSource 하나를 만들고(언마운트 시 닫음), 카메라 목록을 들고 있다.
+ * App 이 세션마다 key 를 바꿔 새로 마운트하므로, 로그아웃하면 이 아래의 모든 화면 데이터가 메모리에서 사라진다.
+ */
+export function Shell(props: Props) {
+  const onUnauthorizedRef = useRef(props.onUnauthorized);
+  onUnauthorizedRef.current = props.onUnauthorized;
+
+  const [client] = useState(
+    () =>
+      new StreamClient(
+        async () => {
+          try {
+            const now = await authApi.me();
+            // 다른 탭에서 다른 계정(운영자 등)으로 로그인해 쿠키가 바뀌었으면 이 화면은 낡은 세션이다 → 로그인 화면.
+            // 그냥 두면 스트림이 403 → me 200 → 재시도를 끝없이 반복한다.
+            const sameUser = now.username === props.me.username && now.roles.includes(ROLE_USER);
+            return sameUser ? 'ok' : 'unauthorized';
+          } catch (err) {
+            return isStatus(err, 401) ? 'unauthorized' : 'unknown';
+          }
+        },
+        () => onUnauthorizedRef.current(),
+      ),
+  );
+
+  useEffect(() => {
+    client.start();
+    return () => client.stop();
+  }, [client]);
+
+  return (
+    <StreamProvider client={client}>
+      <ShellBody {...props} />
+    </StreamProvider>
+  );
+}
+
+const STATUS_LABEL: Record<StreamStatus, string> = {
+  connecting: '연결 중',
+  open: '실시간 연결됨',
+  reconnecting: '재연결 중',
+  closed: '연결 끊김',
+};
+
+function ConnectionStatus() {
+  const status = useStreamStatus();
+  return (
+    <span className={`conn conn--${status}`} role="status" title={STATUS_LABEL[status]}>
+      <span className="conn__dot" aria-hidden="true" />
+      <span className="conn__label">{STATUS_LABEL[status]}</span>
+    </span>
+  );
+}
+
+function ShellBody({ me, route, navigate, onLogout }: Props) {
+  const toast = useToast();
+  const [cameras, setCameras] = useState<CamerasState>({ status: 'loading' });
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [guided, setGuided] = useState(false);
+
+  const reloadCameras = useCallback(async () => {
+    try {
+      const list = await cameraApi.list();
+      setCameras({ status: 'ready', list });
+    } catch (err) {
+      if (isStatus(err, 401)) return; // client 가 로그인 화면으로 보낸다
+      setCameras((prev) => (prev.status === 'ready' ? prev : { status: 'error', message: errorMessage(err) }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadCameras();
+  }, [reloadCameras]);
+
+  // 카메라 목록에는 SSE 신호가 없다 → 연결(재연결) 때만 다시 받는다
+  useStreamRefresh([], () => void reloadCameras());
+
+  // 처음 들어왔을 때: 카메라가 없으면 카메라 화면으로, 있으면 (주소가 화면이 아닐 때) 후보 화면으로
+  useEffect(() => {
+    if (cameras.status !== 'ready' || guided) return;
+    setGuided(true);
+    if (cameras.list.length === 0) navigate('cameras', { replace: true });
+    else if (!isTabRoute(route)) navigate('candidates', { replace: true });
+  }, [cameras, guided, route, navigate]);
+
+  useEffect(() => {
+    if (guided && !isTabRoute(route)) navigate('candidates', { replace: true });
+  }, [guided, route, navigate]);
+
+  useStreamSignal((signal) => {
+    const camera = typeof signal.data.cameraId === 'string' ? signal.data.cameraId : null;
+    const where = camera ? ` (카메라 ${camera})` : '';
+    if (signal.name === 'unknown.created') {
+      toast.push(`새로운 사람이 감지됐습니다${where}`, 'info');
+    } else if (signal.name === 'event.created' && signal.data.type === 'FALL') {
+      toast.push(`넘어짐이 감지되었습니다${where}. 이벤트 화면에서 확인하세요.`, 'alert');
+    }
+  });
+
+  async function logout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    await onLogout();
+    setLoggingOut(false);
+  }
+
+  const active: TabRoute | null = isTabRoute(route) ? route : null;
+  const hasCameras = cameras.status === 'ready' && cameras.list.length > 0;
+  const goCameras = () => navigate('cameras');
+
+  let content;
+  if (cameras.status === 'error' && !guided) {
+    content = <ErrorState message={cameras.message} onRetry={() => void reloadCameras()} />;
+  } else if (cameras.status === 'loading' || !guided || !active) {
+    content = <Spinner />;
+  } else if (active === 'cameras') {
+    content = <CamerasScreen cameras={cameras} reload={reloadCameras} />;
+  } else if (active === 'candidates') {
+    content = <CandidatesScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
+  } else if (active === 'profiles') {
+    content = <ProfilesScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
+  } else {
+    content = <EventsScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
+  }
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="topbar__brand">
+          <span className="brand-mark" aria-hidden="true" />
+          <span className="brand-name">SpatialCam</span>
+        </div>
+        <ConnectionStatus />
+        <div className="topbar__account">
+          <span className="topbar__user" title={me.username}>
+            {me.username}
+          </span>
+          <button type="button" className="btn btn--ghost btn--small" onClick={logout} disabled={loggingOut}>
+            로그아웃
+          </button>
+        </div>
+      </header>
+
+      <nav className="tabs" aria-label="화면">
+        {TABS.map((t) => (
+          <a
+            key={t.route}
+            href={`#/${t.route}`}
+            className={`tab${active === t.route ? ' tab--active' : ''}`}
+            aria-current={active === t.route ? 'page' : undefined}
+          >
+            <svg className="tab__icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d={t.icon} />
+            </svg>
+            <span className="tab__label">{t.label}</span>
+          </a>
+        ))}
+      </nav>
+
+      <main className="content">{content}</main>
+    </div>
+  );
+}

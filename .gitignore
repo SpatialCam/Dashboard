@@ -1,0 +1,8 @@
+node_modules/
+# 빌드 산출물 — Server 빌드가 ../spatialcam-dashboard/dist 를 jar 에 넣는다. 커밋하지 않는다.
+dist/
+*.local
+*.log
+.DS_Store
+.vscode/
+.idea/

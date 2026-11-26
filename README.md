@@ -36,14 +36,36 @@ SpatialCam 의 웹 대시보드. 집에 둔 엣지 카메라가 감지한 사람
 
 두 레포를 같은 부모 디렉터리에 나란히 clone 한다. Server 빌드가 `../spatialcam-dashboard/dist` 를 jar 의 `static/` 에 넣어 Spring 이 서빙하므로 별도 웹 서버·CORS 가 없다.
 
-<!-- TODO(4d-3): src/ 디렉터리 구성 -->
+```
+src/
+├── main.tsx              진입점 (서비스 워커 등록 없음)
+├── App.tsx               세션 상태 기계: me 로 로그인 여부 확인 → 로그인/가입/비밀번호 찾기 | 운영자 안내 | Shell
+├── api/
+│   ├── client.ts         REST 단일 통로: same-origin, CSRF 헤더, 403 → 토큰 재발급 후 1회 재시도, 401 → 로그인 화면
+│   ├── endpoints.ts      /api/auth/*, /api/cameras 호출
+│   └── types.ts          서버 응답 타입 (Server 컨트롤러 record 와 맞춤)
+├── realtime/
+│   ├── stream.ts         EventSource 하나 (앱 전체), 연결 상태, CLOSED 시 me 확인 → 로그인 화면 / 백오프 재연결
+│   └── StreamContext.tsx useStreamRefresh (신호·재연결 시 debounce 재조회), useStreamSignal, useStreamStatus
+├── lib/                  계정 규칙(서버와 같은 기준), 오류 문구, 해시 라우팅, 시각 형식, 미디어 URL 스킴 검사
+├── components/           토스트, 폼 메시지·빈 상태·오류 상태, 비밀번호 규칙 안내
+├── screens/              auth/(로그인·가입·비밀번호 찾기), Shell(상단바·탭), 카메라, 후보·사람·이벤트
+└── styles.css            전역 스타일 (빌드 시 /assets/*.css 로 추출)
+scripts/check-forbidden.mjs  빌드 전 금지 API 검사 (innerHTML·eval·localStorage·인라인 스타일 등)
+```
+
+화면 이동은 해시 라우팅(`/#/cameras`)이라 서버에 SPA fallback 이 필요 없다.
 
 ## 개발 · 빌드
+
+Node.js 20.19 이상 (22 LTS 이상 권장).
 
 ```bash
 npm ci
 npm run dev        # Vite 개발 서버. /api 는 http://localhost:8080 (Server bootRun) 으로 프록시
-npm run build      # dist/ 생성 (커밋하지 않음)
+npm run check      # 금지 API 검사 + 타입 검사
+npm run build      # check 후 dist/ 생성 (커밋하지 않음, 소스맵 없음)
+npm audit --audit-level=high
 ```
 
 실제 화면 확인(보안 헤더 포함)은 Server 가 서빙하는 경로로:

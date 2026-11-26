@@ -25,6 +25,9 @@ const TABS = [
 
 type TabRoute = (typeof TABS)[number]['route'];
 
+/** 새 사람(unknown.created) 신호를 하나의 토스트로 모으는 시간. */
+const NEW_PEOPLE_WINDOW_MS = 2000;
+
 function isTabRoute(route: string): route is TabRoute {
   return TABS.some((t) => t.route === route);
 }
@@ -150,12 +153,44 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
 
   useStreamRefresh(['event.created'], () => void reloadUnread(), { intervalMs: 60_000 });
 
+  // ---- 새 사람 토스트: 엣지는 한 장면의 여러 사람을 연달아 보낸다 → 첫 신호부터 잠깐 모아 한 번만 띄운다 ----
+  // 넘어짐은 안전 알림이라 묶지 않고 즉시 따로 띄운다.
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const newPeople = useRef<{ count: number; cameras: Set<string>; timer: number | undefined }>({
+    count: 0,
+    cameras: new Set(),
+    timer: undefined,
+  });
+
+  useEffect(() => {
+    const batch = newPeople.current;
+    return () => window.clearTimeout(batch.timer);
+  }, []);
+
+  const flushNewPeople = useCallback(() => {
+    const batch = newPeople.current;
+    const { count, cameras: seenOn } = batch;
+    batch.count = 0;
+    batch.cameras = new Set();
+    batch.timer = undefined;
+    if (count === 0) return;
+    const [only] = seenOn;
+    const where = seenOn.size === 1 && only ? ` (카메라 ${only})` : seenOn.size > 1 ? ` (카메라 ${seenOn.size}대)` : '';
+    const who = count === 1 ? '새로운 사람이' : `새로운 사람 ${count}명이`;
+    toastRef.current.push(`${who} 감지됐습니다${where}`, 'info');
+  }, []);
+
   useStreamSignal((signal) => {
     const camera = typeof signal.data.cameraId === 'string' ? signal.data.cameraId : null;
-    const where = camera ? ` (카메라 ${camera})` : '';
     if (signal.name === 'unknown.created') {
-      toast.push(`새로운 사람이 감지됐습니다${where}`, 'info');
+      const batch = newPeople.current;
+      batch.count++;
+      if (camera) batch.cameras.add(camera);
+      // 고정 창(디바운스 아님): 신호가 계속 와도 첫 신호 뒤 NEW_PEOPLE_WINDOW_MS 안에는 반드시 띄운다
+      if (batch.timer === undefined) batch.timer = window.setTimeout(flushNewPeople, NEW_PEOPLE_WINDOW_MS);
     } else if (signal.name === 'event.created' && signal.data.type === 'FALL') {
+      const where = camera ? ` (카메라 ${camera})` : '';
       toast.push(`넘어짐이 감지되었습니다${where}. 이벤트 화면에서 확인하세요.`, 'alert');
     }
   });

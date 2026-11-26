@@ -49,25 +49,46 @@ function personLabel(e: FeedEvent): string | null {
   return null;
 }
 
-/** 함께 있던 대상의 종류 이름 (엣지 판정 대상: COCO 0 사람, 15 고양이, 16 개). */
-function className(classId: number): string {
+const CLASS_PERSON = 0;
+
+/** 사람이 아닌 대상의 종류 이름과 셀 단위 (엣지 판정 대상: COCO 15 고양이, 16 개). */
+function nonPersonKind(classId: number): { name: string; unit: string } {
   switch (classId) {
-    case 0:
-      return '사람';
     case 15:
-      return '고양이';
+      return { name: '고양이', unit: '마리' };
     case 16:
-      return '강아지';
+      return { name: '강아지', unit: '마리' };
     default:
-      return '기타 대상';
+      return { name: '기타 대상', unit: '개' };
   }
 }
 
-/** "함께: 엄마, unknown-40, 강아지" — 등록 이름 → 미등록 사람의 로컬 id → 종류 이름. 서버 순서 그대로. */
+/**
+ * "함께: 엄마, 미등록 사람 2명, 강아지" — 등록된 사람은 이름을 하나씩, 이름 모르는 사람은 엣지가 로컬 id 를 붙였든
+ * (unknown-N) 못 붙였든(미해석) 사용자에게는 같은 "미등록 사람" 이라 한 묶음으로 센다. 동물은 종류별로 센다.
+ * 각 묶음은 처음 나온 자리에 둬서 서버 순서(등록 → 미등록 → 미해석 → 동물)를 유지한다.
+ */
 function companionsLabel(e: FeedEvent): string | null {
   const list = e.companions ?? [];
   if (list.length === 0) return null;
-  return list.map((c) => c.personName ?? c.localId ?? className(c.classId)).join(', ');
+  const parts: { label: string; unit: string; count: number }[] = [];
+  const groups = new Map<string, (typeof parts)[number]>();
+  for (const c of list) {
+    if (c.personName) {
+      parts.push({ label: c.personName, unit: '', count: 1 });
+      continue;
+    }
+    const kind = c.classId === CLASS_PERSON ? { name: '미등록 사람', unit: '명' } : nonPersonKind(c.classId);
+    const group = groups.get(kind.name);
+    if (group) {
+      group.count++;
+    } else {
+      const part = { label: kind.name, unit: kind.unit, count: 1 };
+      groups.set(kind.name, part);
+      parts.push(part);
+    }
+  }
+  return parts.map((p) => (p.count > 1 ? `${p.label} ${p.count}${p.unit}` : p.label)).join(', ');
 }
 
 function time(e: FeedEvent): number {

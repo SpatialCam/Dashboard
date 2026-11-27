@@ -133,10 +133,14 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
   // ---- 안 읽음 배지: 로그인 직후·SSE (재)연결·event.created 마다 다시 받는다 ----
   // 다른 기기에서 읽음 처리한 것은 신호가 없으므로, 이 탭이 다시 보일 때와 1분마다도 확인한다.
   const [unread, setUnread] = useState(0);
+  // 여러 경로(탭 복귀·SSE·seen 직후)에서 동시에 부를 수 있다 → 마지막 요청의 응답만 반영한다.
+  // 안 그러면 seen 전의 옛 count 가 늦게 도착해 사라진 배지가 되살아난다(다음 1분 주기까지).
+  const unreadSeq = useRef(0);
   const reloadUnread = useCallback(async () => {
+    const id = ++unreadSeq.current;
     try {
       const { count } = await eventApi.unreadCount();
-      setUnread(count);
+      if (id === unreadSeq.current) setUnread(count);
     } catch {
       // 배지는 보조 정보 — 실패해도 화면을 막지 않는다 (401 은 client 가 로그인 화면으로 보낸다)
     }

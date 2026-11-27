@@ -211,10 +211,18 @@ function Feed({ onSeen }: { onSeen: () => void }) {
   const sentIds = useRef(new Set<string>());
   const onSeenRef = useRef(onSeen);
   onSeenRef.current = onSeen;
+  /** 화면을 떠난 뒤에는 보내지 않는다 — 200개 넘는 나머지를 이어 보내다가 안 본 것까지 읽음 처리하지 않게. */
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
 
   const sendSeen = useCallback(() => {
     // 탭이 백그라운드면 "보여 준" 것이 아니다 → 다시 보일 때 보낸다
-    if (document.visibilityState !== 'visible') return;
+    if (unmounted.current || document.visibilityState !== 'visible') return;
     const ids = itemsRef.current
       .filter((e) => e.unread && !sentIds.current.has(e.eventId))
       .slice(0, MAX_SEEN_IDS)
@@ -224,8 +232,8 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     eventApi
       .seen(ids)
       .then(() => {
-        onSeenRef.current();
-        sendSeen(); // 200개를 넘게 보여 줬으면 나머지
+        onSeenRef.current(); // 배지는 Shell 것이라 화면을 떠났어도 갱신한다
+        sendSeen(); // 200개를 넘게 보여 줬으면 나머지 (화면을 떠났으면 sendSeen 이 멈춘다)
       })
       .catch((err: unknown) => {
         // 401: 로그인 화면으로 감. 400: 다시 보내도 같다.

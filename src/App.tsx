@@ -70,9 +70,15 @@ export function App() {
     [navigate],
   );
 
-  // 401(로그인 만료·다른 기기에서 비밀번호 재설정 등) → 현재 화면 상태를 버리고 로그인 화면
+  // 401(로그인 만료·다른 기기에서 비밀번호 재설정 등) → 현재 화면 상태를 버리고 로그인 화면.
+  // 로그인한 사용자 화면에서만 처리한다 — 이전 세션의 요청이 늦게 401 로 돌아와도 비밀번호 찾기 화면
+  // (메모리의 재설정 티켓)이나 로그인 화면을 다시 초기화하지 않게.
+  const sessionKind = useRef(session.kind);
+  sessionKind.current = session.kind;
   useEffect(() => {
-    setUnauthorizedHandler(() => toAnon('로그인이 만료되었습니다. 다시 로그인해 주세요.'));
+    setUnauthorizedHandler(() => {
+      if (sessionKind.current === 'user') toAnon('로그인이 만료되었습니다. 다시 로그인해 주세요.');
+    });
     return () => setUnauthorizedHandler(() => {});
   }, [toAnon]);
 

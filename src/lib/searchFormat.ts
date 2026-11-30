@@ -170,7 +170,7 @@ function meaningfulText(text: string | null | undefined): string {
 /**
  * 서버 해석 → 화면 한 줄의 조각들(" · " 로 잇는다). 예:
  * ["11월 29일(어제)", "18–22시", "‘넘어진 사람’으로 검색"]. 조건이 하나도 없으면 빈 배열.
- * 의미 문장이 비고 조건만 있으면 "조건에 맞는 최근 이벤트"(필터만 질의 — 최신순).
+ * 의미 문장이 비고 조건만 있으면 "최근 이벤트에서 찾음"(필터만 질의 — 최신순).
  */
 export function describeInterpreted(i: SearchInterpreted, nowMs: number): string[] {
   const parts: string[] = [];
@@ -182,6 +182,6 @@ export function describeInterpreted(i: SearchInterpreted, nowMs: number): string
   if (people.length > 0) parts.push(people.join(', '));
   const text = meaningfulText(i.text);
   if (text) parts.push(`‘${text}’${josaEuro(text)} 검색`);
-  else if (parts.length > 0) parts.push('조건에 맞는 최근 이벤트');
+  else if (parts.length > 0) parts.push('최근 이벤트에서 찾음');
   return parts;
 }

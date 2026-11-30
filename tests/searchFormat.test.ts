@@ -149,7 +149,7 @@ describe('describeInterpreted', () => {
       { from: '2026-11-30T00:00:00+09:00', to: '2026-12-01T00:00:00+09:00', hours: null, people: [], text: '' },
       NOW,
     );
-    assert.deepEqual(parts, ['11월 30일(오늘)', '조건에 맞는 최근 이벤트']);
+    assert.deepEqual(parts, ['11월 30일(오늘)', '최근 이벤트에서 찾음']);
   });
   test('의미 문장만', () => {
     assert.deepEqual(
@@ -160,7 +160,7 @@ describe('describeInterpreted', () => {
   test('사람 조건 (6-3 이후)', () => {
     assert.deepEqual(
       describeInterpreted({ from: null, to: null, hours: null, people: ['엄마'], text: '' }, NOW),
-      ['엄마', '조건에 맞는 최근 이벤트'],
+      ['엄마', '최근 이벤트에서 찾음'],
     );
   });
   test('날짜 없는 "밤 12시 넘어진 사람" → 23–1시', () => {
@@ -179,7 +179,7 @@ describe('describeInterpreted', () => {
         { from: '2026-11-29T00:00:00+09:00', to: '2026-11-30T00:00:00+09:00', hours: null, people: [], text: '?' },
         NOW,
       ),
-      ['11월 29일(어제)', '조건에 맞는 최근 이벤트'],
+      ['11월 29일(어제)', '최근 이벤트에서 찾음'],
     );
   });
   test('숫자만 있어도 의미 문장으로 본다', () => {

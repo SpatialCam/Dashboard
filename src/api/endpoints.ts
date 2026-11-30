@@ -1,5 +1,5 @@
 import { request, requestWithStatus } from './client';
-import type { Camera, FeedEvent, Me, Profile, RecoveryResult, Unknown } from './types';
+import type { Camera, FeedEvent, Me, Profile, RecoveryResult, SearchResult, Unknown } from './types';
 
 /** 계정 (/api/auth/*). login·signup·recovery·password-reset 은 공개 경로라 401 이 "로그인 만료" 가 아니다. */
 export const authApi = {
@@ -76,6 +76,19 @@ export const profileApi = {
 
   remove: (profileId: string) =>
     request<void>(`/api/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' }),
+};
+
+/** 자연어 검색 (/api/search, USER, POST 라 CSRF). 검색어는 본문으로만 보낸다 — URL 에 넣지 않는다. */
+export const searchApi = {
+  search: (query: string, signal?: AbortSignal) =>
+    request<SearchResult>('/api/search', { method: 'POST', body: { query }, signal }),
+
+  /**
+   * 검색 가능 여부 탐침. 조건 없는 질의 "?" 는 서버가 임베딩·Qdrant·DB 검색 없이 판정한다(rag_design 8.3):
+   * 켜져 있으면 200 noMatch, rag.enabled=false 면 503 search-disabled. 서버에 상태 조회 경로가 생기면 이것만 바꾼다.
+   */
+  probe: (signal?: AbortSignal) =>
+    request<SearchResult>('/api/search', { method: 'POST', body: { query: '?' }, signal }),
 };
 
 /** 이벤트 피드 (/api/events, USER). 최신순, before(서버가 준 occurredAt 그대로)로 더 보기. */

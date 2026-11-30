@@ -91,5 +91,41 @@ export interface Companion {
   personName: string | null;
 }
 
+/**
+ * POST /api/search — SearchController.Interpreted. 서버가 검색어를 이렇게 해석했다(화면이 그대로 보여 준다).
+ * from/to 는 +09:00 ISO(끝은 제외), 날짜 조건이 없으면 null. hours 는 KST 시 목록(오름차순), 없으면 null.
+ */
+export interface SearchInterpreted {
+  from: string | null;
+  to: string | null;
+  hours: number[] | null;
+  /** 사람 조건 (서버 6-3 부터, 그 전에는 항상 []) */
+  people: string[];
+  /** 시간·사람 표현을 뺀 의미 문장. 비면 필터만 검색(최신순) */
+  text: string;
+}
+
+/**
+ * SearchController.SearchItem — 피드 항목(EventView)과 같은 필드에 검색 정보가 평평하게 붙는다.
+ * score·matchedBy 는 화면에 보여 주지 않는다(RRF 점수는 사용자에게 의미가 없다).
+ */
+export interface SearchItem extends FeedEvent {
+  /** 필터만 검색이면 null */
+  score: number | null;
+  /** "text" (6-2 부터 "frame", "person"). 필터만 검색이면 [] */
+  matchedBy: string[];
+  /** 같은 체류의 STARTED·ENDED 를 하나로 접은 키 (대표 1건만 온다) */
+  episodeKey: string;
+}
+
+/** POST /api/search — SearchController.SearchResponse. 결과 없음은 오류가 아니라 noMatch=true. */
+export interface SearchResult {
+  query: string;
+  interpreted: SearchInterpreted;
+  noMatch: boolean;
+  /** 최대 10건, 서버 순서(점수순 또는 필터만 검색은 최신순) 그대로 */
+  items: SearchItem[];
+}
+
 export const ROLE_ADMIN = 'ROLE_ADMIN';
 export const ROLE_USER = 'ROLE_USER';

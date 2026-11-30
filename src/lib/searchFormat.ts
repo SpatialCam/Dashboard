@@ -1,0 +1,164 @@
+/**
+ * 검색 화면의 순수 함수: 검색어 검사, 서버 해석(interpreted) → 사람이 읽는 문구.
+ *
+ * 다른 모듈을 값으로 import 하지 않는다 — `npm run test`(node:test + Node 의 TS type stripping)가 이 파일을
+ * 번들러 없이 바로 읽기 때문이다(import type 은 지워져서 괜찮다).
+ *
+ * 시각은 서버가 해석한 기준(Asia/Seoul)으로 보여 준다. 한국은 일광 절약 시간이 없어 UTC+9 고정으로 계산한다
+ * (Intl 시간대 데이터에 기대지 않아 결과가 실행 환경과 무관하다).
+ */
+import type { SearchInterpreted } from '../api/types';
+
+/** 서버 상한 (rag_design 11절: 1~200 code point). */
+export const MAX_QUERY_LENGTH = 200;
+/** 이 길이부터 남은 글자 수를 보여 준다. */
+export const QUERY_COUNTER_FROM = 180;
+
+/** 글자 수 = code point 수 (서버와 같은 기준). HTML maxLength 는 UTF-16 단위라 이모지를 2자로 센다. */
+export function codePointLength(s: string): number {
+  return [...s].length;
+}
+
+export type QueryProblem = 'empty' | 'tooLong';
+
+/**
+ * 보내기 전 검사. 빈 질의 = 공백만(NBSP·전각 공백 포함 — JS 의 \s). 서버 정규화와 완전히 같지는 않으므로
+ * 서버 400 도 화면이 따로 받는다.
+ */
+export function queryProblem(query: string): QueryProblem | null {
+  if (/^\s*$/u.test(query)) return 'empty';
+  if (codePointLength(query) > MAX_QUERY_LENGTH) return 'tooLong';
+  return null;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const KST_OFFSET_MS = 9 * HOUR_MS;
+
+interface KstParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  /** 1970-01-01(KST) 부터의 날짜 번호 — 날짜 차이 계산용 */
+  dayNumber: number;
+}
+
+function kst(ms: number): KstParts {
+  const d = new Date(ms + KST_OFFSET_MS);
+  return {
+    year: d.getUTCFullYear(),
+    month: d.getUTCMonth() + 1,
+    day: d.getUTCDate(),
+    hour: d.getUTCHours(),
+    minute: d.getUTCMinutes(),
+    dayNumber: Math.floor((ms + KST_OFFSET_MS) / DAY_MS),
+  };
+}
+
+function isKstMidnight(ms: number): boolean {
+  return (ms + KST_OFFSET_MS) % DAY_MS === 0;
+}
+
+function two(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** "11월 29일" — 올해가 아니면 연도를 붙인다. */
+function dateLabel(p: KstParts, now: KstParts): string {
+  const md = `${p.month}월 ${p.day}일`;
+  return p.year === now.year ? md : `${p.year}년 ${md}`;
+}
+
+/** 오늘·어제만 덧붙인다 (그 밖은 날짜로 충분). */
+function relativeDay(p: KstParts, now: KstParts): string {
+  const diff = now.dayNumber - p.dayNumber;
+  if (diff === 0) return '(오늘)';
+  if (diff === 1) return '(어제)';
+  return '';
+}
+
+function parseIso(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * 기간 [from, to) → 문구.
+ * - KST 자정~자정이면 날짜만: 하루 "11월 29일(어제)", 여러 날 "11월 23일 ~ 11월 29일"(to 는 제외 경계라 하루 앞 날짜).
+ * - 자정이 아닌 창(하루 + 시각 하나, 자정을 넘는 밤 12시·밤 1–5시·한밤중 포함)이면 시각까지:
+ *   같은 날 "11월 29일 13:00 ~ 15:00", 날을 넘으면 "11월 29일 23:00 ~ 11월 30일 01:00".
+ */
+export function periodLabel(fromIso: string | null, toIso: string | null, nowMs: number): string | null {
+  const from = parseIso(fromIso);
+  const to = parseIso(toIso);
+  const now = kst(nowMs);
+  if (from === null && to === null) return null;
+  if (from !== null && to === null) return `${dateLabel(kst(from), now)} 이후`;
+  if (from === null && to !== null) return `${dateLabel(kst(to - 1), now)}까지`;
+  const f = kst(from as number);
+  const t = kst(to as number);
+  if (isKstMidnight(from as number) && isKstMidnight(to as number)) {
+    const last = kst((to as number) - DAY_MS);
+    if (last.dayNumber <= f.dayNumber) return `${dateLabel(f, now)}${relativeDay(f, now)}`;
+    return `${dateLabel(f, now)} ~ ${dateLabel(last, now)}`;
+  }
+  const start = `${dateLabel(f, now)}${relativeDay(f, now)} ${two(f.hour)}:${two(f.minute)}`;
+  // 끝이 자정이면 "24:00" 으로 같은 날에 붙인다 (예: 23:00 ~ 24:00)
+  if (isKstMidnight(to as number) && t.dayNumber === f.dayNumber + 1) return `${start} ~ 24:00`;
+  if (t.dayNumber === f.dayNumber) return `${start} ~ ${two(t.hour)}:${two(t.minute)}`;
+  return `${start} ~ ${dateLabel(t, now)} ${two(t.hour)}:${two(t.minute)}`;
+}
+
+/** KST 시 목록 → "18–22시", 떨어져 있으면 "1–3시, 13–15시". 끝은 마지막 시 + 1 (23 이 끝이면 24시). */
+export function hoursLabel(hours: readonly number[] | null | undefined): string | null {
+  if (!hours || hours.length === 0) return null;
+  const sorted = [...new Set(hours.filter((h) => Number.isInteger(h) && h >= 0 && h <= 23))].sort((a, b) => a - b);
+  const first = sorted[0];
+  if (first === undefined) return null;
+  const ranges: string[] = [];
+  let start = first;
+  let prev = first;
+  for (const h of sorted.slice(1)) {
+    if (h === prev + 1) {
+      prev = h;
+      continue;
+    }
+    ranges.push(`${start}–${prev + 1}시`);
+    start = h;
+    prev = h;
+  }
+  ranges.push(`${start}–${prev + 1}시`);
+  return ranges.join(', ');
+}
+
+/** 받침 유무로 "으로"/"로" (ㄹ 받침은 "로"). 한글 음절로 끝나지 않으면 "(으)로". */
+export function josaEuro(word: string): string {
+  const last = [...word.trimEnd()].pop();
+  if (!last) return '(으)로';
+  const code = last.codePointAt(0) ?? 0;
+  if (code < 0xac00 || code > 0xd7a3) return '(으)로';
+  const jong = (code - 0xac00) % 28;
+  return jong === 0 || jong === 8 ? '로' : '으로';
+}
+
+/**
+ * 서버 해석 → 화면 한 줄의 조각들(" · " 로 잇는다). 예:
+ * ["11월 29일(어제)", "18–22시", "‘넘어진 사람’으로 검색"]. 조건이 하나도 없으면 빈 배열.
+ * 의미 문장이 비고 조건만 있으면 "조건에 맞는 최근 이벤트"(필터만 질의 — 최신순).
+ */
+export function describeInterpreted(i: SearchInterpreted, nowMs: number): string[] {
+  const parts: string[] = [];
+  const period = periodLabel(i.from, i.to, nowMs);
+  if (period) parts.push(period);
+  const hours = hoursLabel(i.hours);
+  if (hours) parts.push(hours);
+  const people = (i.people ?? []).filter((p) => p.trim() !== '');
+  if (people.length > 0) parts.push(people.join(', '));
+  const text = (i.text ?? '').trim();
+  if (text) parts.push(`‘${text}’${josaEuro(text)} 검색`);
+  else if (parts.length > 0) parts.push('조건에 맞는 최근 이벤트');
+  return parts;
+}

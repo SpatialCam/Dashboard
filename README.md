@@ -14,6 +14,7 @@ SpatialCam 의 웹 대시보드. 집에 둔 엣지 카메라가 감지한 사람
 | 후보 | 아직 이름이 없는 사람(Unknown) 카드. 여러 장을 한 사람으로 묶어 이름 등록, "혹시 ○○?" 제안 |
 | 등록된 사람 | 이름 변경 · 삭제 (삭제는 엣지 카메라에서도 지워진다) |
 | 이벤트 피드 | 넘어짐 등 이벤트 목록과 클립 재생, 안 읽음 표시 · 배지 (기기 간 공유) |
+| 검색 | "어제 저녁 넘어진 사람" 처럼 자연어로 영상 검색, 서버가 해석한 조건(날짜·시간대·문장) 표시. 서버가 검색을 켰을 때만 보인다 |
 
 - 사용자는 **자기 카메라의 데이터만** 본다 (서버가 강제).
 - 실시간: 새 후보, 썸네일 도착, 사람 등록·변경, 새 이벤트, 클립 도착이 다른 기기 화면에도 바로 반영된다.
@@ -42,7 +43,7 @@ src/
 ├── App.tsx               세션 상태 기계: me 로 로그인 여부 확인 → 로그인/가입/비밀번호 찾기 | 운영자 안내 | Shell
 ├── api/
 │   ├── client.ts         REST 단일 통로: same-origin, CSRF 헤더, 403 → 토큰 재발급 후 1회 재시도, 401 → 로그인 화면
-│   ├── endpoints.ts      /api/auth/*, /api/cameras, /api/unknowns, /api/profiles, /api/events 호출
+│   ├── endpoints.ts      /api/auth/*, /api/cameras, /api/unknowns, /api/profiles, /api/events, /api/search 호출
 │   └── types.ts          서버 응답 타입 (Server 컨트롤러 record 와 맞춤)
 ├── realtime/
 │   ├── stream.ts         EventSource 하나 (앱 전체), 연결 상태, CLOSED 시 me 확인 → 로그인 화면 / 백오프 재연결
@@ -50,16 +51,19 @@ src/
 ├── lib/
 │   ├── useResource.ts    목록 조회 공통 훅 (옛 응답 버림, 재조회 실패 시 기존 목록 유지)
 │   ├── useSignedSrc.ts   서명 링크 처리: http(s)만, 같은 객체는 8분간 링크 재사용, 만료 시 항목당 1회 재조회
+│   ├── searchFormat.ts   검색어 검사(code point 200자), 서버 해석 → "11월 29일(어제) · 18–22시 · ‘…’으로 검색"
 │   └── …                 계정 규칙(서버와 같은 기준), 오류 문구, 해시 라우팅, 시각 형식, 미디어 URL 스킴 검사
-├── components/           토스트, 대화상자(<dialog>), 서명 링크 이미지, 폼 메시지·빈 상태·오류 상태, 비밀번호 규칙 안내
+├── components/           이벤트 카드(피드·검색 공용), 토스트, 대화상자(<dialog>), 서명 링크 이미지, 폼 메시지·빈 상태·오류 상태, 비밀번호 규칙 안내
 ├── screens/
 │   ├── Shell.tsx         상단바·탭·연결 상태·안 읽음 배지 (SSE·재연결·1분 주기·탭 복귀 시 갱신)
 │   ├── CandidatesScreen  후보 카드, 다중 선택 → 이름 붙이기 / 기존 사람에 붙이기, "혹시 ○○?" 제안
 │   ├── ProfilesScreen    등록된 사람: 이름 변경, 삭제(확인 단계)
 │   ├── EventsScreen      이벤트 피드: 안 읽음 강조, 읽음 지점(seen), 더 보기, 클립 재생(감지 시점부터)
+│   ├── SearchScreen      자연어 검색: 해석 표시, 결과 카드, 결과 없음·일시 장애 (검색어는 메모리에만, seen 안 보냄)
 │   └── auth/, CamerasScreen, AdminBlocked
 └── styles.css            전역 스타일 (빌드 시 /assets/*.css 로 추출)
 scripts/check-forbidden.mjs  빌드 전 금지 API 검사 (innerHTML·eval·localStorage·인라인 스타일 등)
+tests/                       순수 함수 테스트 (node:test)
 ```
 
 화면 이동은 해시 라우팅(`/#/cameras`)이라 서버에 SPA fallback 이 필요 없다.
@@ -73,8 +77,13 @@ npm ci
 npm run dev        # Vite 개발 서버. /api 는 http://localhost:8080 (Server bootRun) 으로 프록시
 npm run check      # 금지 API 검사 + 타입 검사
 npm run build      # check 후 dist/ 생성 (커밋하지 않음, 소스맵 없음)
+npm run test       # 순수 함수 테스트 (node:test, 의존성 없음 — Node 22.18 이상 필요: TS type stripping)
 npm audit --audit-level=high
 ```
+
+빌드는 Node 20.19 이상이면 되고, `npm run test` 만 Node 22.18 이상(내장 TypeScript type stripping)이 필요하다.
+
+검색 화면은 서버가 RAG 검색을 켰을 때(`spatialcam.rag.enabled=true`)만 하단 탭에 나타난다. 꺼져 있으면 아무 안내 없이 숨긴다.
 
 실제 화면 확인(보안 헤더 포함)은 Server 가 서빙하는 경로로:
 
@@ -104,7 +113,7 @@ cd ../spatialcam-server && ./gradlew bootRun    # http://localhost:8080
 
 ## 서버 API
 
-계약은 Server 레포 코드가 기준이다. 요약: 계정 `/api/auth/*`, 카메라 `/api/cameras`, 후보 `/api/unknowns`, 사람 `/api/profiles`, 이벤트 `/api/events`, 실시간 `/api/stream`.
+계약은 Server 레포 코드가 기준이다. 요약: 계정 `/api/auth/*`, 카메라 `/api/cameras`, 후보 `/api/unknowns`, 사람 `/api/profiles`, 이벤트 `/api/events`, 검색 `/api/search`, 실시간 `/api/stream`.
 
 ## 관련 저장소
 

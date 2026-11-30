@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { authApi, cameraApi, eventApi } from '../api/endpoints';
+import { authApi, cameraApi, eventApi, searchApi } from '../api/endpoints';
 import { ROLE_USER, type Camera, type Me } from '../api/types';
 import { useToast } from '../components/Toasts';
 import { ErrorState, Spinner } from '../components/ui';
-import { isStatus, errorMessage } from '../lib/errors';
+import { isStatus, errorMessage, isProblem, PROBLEM_SEARCH_DISABLED } from '../lib/errors';
 import { StreamClient, type StreamStatus } from '../realtime/stream';
 import { StreamProvider, useStreamRefresh, useStreamSignal, useStreamStatus } from '../realtime/StreamContext';
 import { CamerasScreen } from './CamerasScreen';
 import { CandidatesScreen } from './CandidatesScreen';
 import { EventsScreen } from './EventsScreen';
 import { ProfilesScreen } from './ProfilesScreen';
+import { EMPTY_SEARCH, SearchScreen, type SearchMemory } from './SearchScreen';
 
 export type CamerasState =
   | { status: 'loading' }
@@ -20,6 +21,8 @@ const TABS = [
   { route: 'candidates', label: '후보', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0' },
   { route: 'profiles', label: '등록된 사람', icon: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9a6 6 0 0 1 12 0m2-9 2 2 4-4' },
   { route: 'events', label: '이벤트', icon: 'M12 8v5m0 3h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z' },
+  // 서버가 검색을 켰을 때만 보인다 (ShellBody 의 탐침)
+  { route: 'search', label: '검색', icon: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm10 3-5.2-5.2' },
   { route: 'cameras', label: '카메라', icon: 'M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm9 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z' },
 ] as const;
 
@@ -130,6 +133,48 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     if (guided && !isTabRoute(route)) navigate('candidates', { replace: true });
   }, [guided, route, navigate]);
 
+  // ---- 검색 탭: 서버가 검색을 켰을 때만 보인다 (rag.enabled=false 면 503 search-disabled → 조용히 숨김) ----
+  // 서버에 상태 조회 경로가 없어 조건 없는 질의 "?" 로 탐침한다(searchApi.probe). 처음엔 숨김, 200 이면 표시,
+  // disabled 면 숨김 유지, 그 밖의 실패(네트워크·5xx)는 지금 상태 유지. 설정은 서버 재시작으로만 바뀌므로
+  // 앱을 열 때와 SSE 재연결 때 다시 확인한다.
+  const [searchState, setSearchState] = useState<'unknown' | 'enabled' | 'disabled'>('unknown');
+  const [probing, setProbing] = useState(true);
+  const searchStateRef = useRef(searchState);
+  searchStateRef.current = searchState;
+  const probeSeq = useRef(0);
+  const probeSearch = useCallback(async () => {
+    const id = ++probeSeq.current;
+    setProbing(true);
+    try {
+      await searchApi.probe();
+      if (id === probeSeq.current) setSearchState('enabled');
+    } catch (err) {
+      if (id === probeSeq.current && isProblem(err, PROBLEM_SEARCH_DISABLED)) setSearchState('disabled');
+    } finally {
+      if (id === probeSeq.current) setProbing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void probeSearch();
+  }, [probeSearch]);
+
+  // 첫 연결은 위의 탐침과 겹치므로, 아직 모를 때만 다시 묻는다. 재연결(서버 재시작 가능)은 항상 다시 묻는다.
+  const streamOpened = useRef(false);
+  useStreamRefresh([], () => {
+    const reconnect = streamOpened.current;
+    streamOpened.current = true;
+    if (reconnect || searchStateRef.current === 'unknown') void probeSearch();
+  });
+
+  // 검색을 쓸 수 없는데 #/search 에 있으면(직접 입력·쓰다가 꺼짐) 이벤트 화면으로 — 안내는 띄우지 않는다
+  useEffect(() => {
+    if (guided && route === 'search' && searchState !== 'enabled' && !probing) navigate('events', { replace: true });
+  }, [guided, route, searchState, probing, navigate]);
+
+  const [searchMemory, setSearchMemory] = useState<SearchMemory>(EMPTY_SEARCH);
+  const onSearchDisabled = useCallback(() => setSearchState('disabled'), []);
+
   // ---- 안 읽음 배지: 로그인 직후·SSE (재)연결·event.created 마다 다시 받는다 ----
   // 다른 기기에서 읽음 처리한 것은 신호가 없으므로, 이 탭이 다시 보일 때와 1분마다도 확인한다.
   const [unread, setUnread] = useState(0);
@@ -207,6 +252,7 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
   }
 
   const active: TabRoute | null = isTabRoute(route) ? route : null;
+  const visibleTabs = TABS.filter((t) => t.route !== 'search' || searchState === 'enabled');
   const hasCameras = cameras.status === 'ready' && cameras.list.length > 0;
   const goCameras = () => navigate('cameras');
 
@@ -221,6 +267,19 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     content = <CandidatesScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
   } else if (active === 'profiles') {
     content = <ProfilesScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
+  } else if (active === 'search') {
+    content =
+      searchState === 'enabled' ? (
+        <SearchScreen
+          hasCameras={hasCameras}
+          onGoCameras={goCameras}
+          memory={searchMemory}
+          onMemory={setSearchMemory}
+          onDisabled={onSearchDisabled}
+        />
+      ) : (
+        <Spinner />
+      );
   } else {
     content = <EventsScreen hasCameras={hasCameras} onGoCameras={goCameras} onSeen={() => void reloadUnread()} />;
   }
@@ -243,8 +302,8 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
         </div>
       </header>
 
-      <nav className="tabs" aria-label="화면">
-        {TABS.map((t) => (
+      <nav className={`tabs${visibleTabs.length === 5 ? ' tabs--5' : ''}`} aria-label="화면">
+        {visibleTabs.map((t) => (
           <a
             key={t.route}
             href={`#/${t.route}`}

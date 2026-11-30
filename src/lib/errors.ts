@@ -86,3 +86,16 @@ export function errorMessage(err: unknown): string {
 export function isStatus(err: unknown, status: number): boolean {
   return err instanceof ApiError && err.status === status;
 }
+
+/** ProblemDetail type 으로 구분하는 서버 오류 (rag_design 11절). */
+export const PROBLEM_SEARCH_DISABLED = 'urn:spatialcam:problem:search-disabled';
+export const PROBLEM_SEARCH_UNAVAILABLE = 'urn:spatialcam:problem:search-unavailable';
+
+export function isProblem(err: unknown, type: string): boolean {
+  return err instanceof ApiError && err.type === type;
+}
+
+/** 요청을 우리가 취소했다 (새 검색·화면 이탈). 오류로 보여 주지 않는다. */
+export function isAbort(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}

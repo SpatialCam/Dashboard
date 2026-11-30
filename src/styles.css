@@ -487,6 +487,11 @@ input {
   border-top: 1px solid var(--border);
 }
 
+/* 검색 탭이 보일 때 (서버가 검색을 켰을 때만) — 폰 하단 탭 5칸 */
+.tabs--5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
 .tab {
   display: flex;
   flex-direction: column;
@@ -1026,6 +1031,53 @@ input {
 }
 
 /* ---------- event feed ---------- */
+/* ---------- search ---------- */
+.search__form {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.search__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.search__form .btn {
+  flex: 0 0 auto;
+}
+
+.search__hints {
+  margin: 4px 2px 0;
+}
+
+.search__results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.search__interp {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.search__interp-label {
+  margin-right: 8px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.search__count {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
 .feed {
   margin: 0;
   padding: 0;

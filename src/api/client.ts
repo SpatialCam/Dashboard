@@ -10,16 +10,21 @@
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-/** 서버가 응답한 오류 (RFC 9457 ProblemDetail 의 detail 을 텍스트로만 보관). */
+/**
+ * 서버가 응답한 오류 (RFC 9457 ProblemDetail). detail 은 텍스트로만 보관하고, type 은 같은 상태 코드의 오류를
+ * 구분하는 데만 쓴다(예: 검색 503 의 search-disabled / search-unavailable) — 화면에 내보내지 않는다.
+ */
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: string | null;
+  readonly type: string | null;
 
-  constructor(status: number, detail: string | null) {
+  constructor(status: number, detail: string | null, type: string | null = null) {
     super(`HTTP ${status}`);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
+    this.type = type;
   }
 }
 
@@ -112,20 +117,23 @@ async function refreshCsrfToken(): Promise<void> {
   }
 }
 
-/** ProblemDetail 의 detail 만 문자열로 꺼낸다. 다른 필드·HTML 은 쓰지 않는다. */
-async function readDetail(res: Response): Promise<string | null> {
-  const type = res.headers.get('Content-Type') ?? '';
-  if (!type.includes('json')) return null;
+/** ProblemDetail 의 detail·type 만 문자열로 꺼낸다. 다른 필드·HTML 은 쓰지 않는다. */
+async function readProblem(res: Response): Promise<{ detail: string | null; type: string | null }> {
+  const none = { detail: null, type: null };
+  const contentType = res.headers.get('Content-Type') ?? '';
+  if (!contentType.includes('json')) return none;
   try {
     const body: unknown = await res.json();
-    if (body && typeof body === 'object' && 'detail' in body) {
-      const detail = (body as { detail: unknown }).detail;
-      return typeof detail === 'string' ? detail : null;
-    }
+    if (!body || typeof body !== 'object') return none;
+    const { detail, type } = body as { detail?: unknown; type?: unknown };
+    return {
+      detail: typeof detail === 'string' ? detail : null,
+      type: typeof type === 'string' ? type : null,
+    };
   } catch {
     // 본문이 JSON 이 아님
   }
-  return null;
+  return none;
 }
 
 export async function requestWithStatus<T>(path: string, opts: RequestOptions = {}): Promise<ApiResponse<T>> {
@@ -141,9 +149,9 @@ export async function requestWithStatus<T>(path: string, opts: RequestOptions = 
   }
 
   if (!res.ok) {
-    const detail = await readDetail(res);
+    const { detail, type } = await readProblem(res);
     if (res.status === 401 && opts.redirectOn401 !== false) unauthorizedHandler();
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, type);
   }
 
   if (opts.discardBody || res.status === 204) {

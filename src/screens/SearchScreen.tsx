@@ -1,0 +1,230 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { searchApi } from '../api/endpoints';
+import type { SearchResult } from '../api/types';
+import { EventCard } from '../components/EventCard';
+import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
+import {
+  errorMessage,
+  isAbort,
+  isProblem,
+  isStatus,
+  PROBLEM_SEARCH_DISABLED,
+  PROBLEM_SEARCH_UNAVAILABLE,
+} from '../lib/errors';
+import {
+  codePointLength,
+  describeInterpreted,
+  MAX_QUERY_LENGTH,
+  QUERY_COUNTER_FROM,
+  queryProblem,
+} from '../lib/searchFormat';
+import { NoCameras, PageHead, type ScreenProps } from './common';
+
+/** 마지막 검색의 결과. query 는 실제로 보낸 검색어(입력란은 그 뒤 바뀌었을 수 있다). */
+export type SearchOutcome =
+  | { kind: 'result'; query: string; result: SearchResult; /** 검색한 시각 — "(오늘)" 같은 표시의 기준 */ at: number }
+  | { kind: 'unavailable'; query: string }
+  | { kind: 'error'; query: string; message: string };
+
+/**
+ * 검색 상태. Shell 메모리에만 둔다 — 탭을 오가도 남고, 로그아웃하면 Shell 과 함께 사라진다.
+ * 검색어는 사생활 정보라 URL(해시)·storage·브라우저 입력 기록(autocomplete)에 남기지 않는다.
+ */
+export interface SearchMemory {
+  draft: string;
+  outcome: SearchOutcome | null;
+}
+
+export const EMPTY_SEARCH: SearchMemory = { draft: '', outcome: null };
+
+interface Props extends ScreenProps {
+  memory: SearchMemory;
+  onMemory: (update: (prev: SearchMemory) => SearchMemory) => void;
+  /** 검색 중 503 search-disabled — Shell 이 탭을 조용히 숨긴다(사용자에게 알리지 않음). */
+  onDisabled: () => void;
+}
+
+export function SearchScreen({ hasCameras, onGoCameras, ...rest }: Props) {
+  if (!hasCameras) {
+    return (
+      <div className="page">
+        <PageHead title="검색" sub="찾고 싶은 장면을 말하듯이 적어 보세요." />
+        <NoCameras onGoCameras={onGoCameras} />
+      </div>
+    );
+  }
+  return <Search {...rest} />;
+}
+
+const MESSAGE_UNAVAILABLE = '지금은 검색할 수 없습니다. 잠시 후 다시 시도해 주세요.';
+
+function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>) {
+  const inputId = useId();
+  const hintId = useId();
+  /** 진행 중인 검색어 (없으면 null) */
+  const [pending, setPending] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  /** 결과의 썸네일·영상 서명 링크가 만료됨 → "다시 검색" 안내 (자동으로 다시 검색하지 않는다) */
+  const [expired, setExpired] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  const seq = useRef(0);
+
+  // 화면을 떠나면 진행 중인 검색을 취소한다
+  useEffect(
+    () => () => {
+      seq.current++;
+      controller.current?.abort();
+    },
+    [],
+  );
+
+  async function run(raw: string) {
+    const query = raw.trim();
+    const problem = queryProblem(query);
+    if (problem) {
+      setFormError(problem === 'empty' ? '검색어를 입력해 주세요.' : `검색어는 ${MAX_QUERY_LENGTH}자까지 입력할 수 있습니다.`);
+      return;
+    }
+    if (pending === query) return; // 같은 검색이 이미 진행 중
+    setFormError(null);
+    // 새 검색이 이전 검색을 대신한다: 이전 요청은 취소하고, 늦게 온 응답은 순번으로 버린다
+    controller.current?.abort();
+    const ctrl = new AbortController();
+    controller.current = ctrl;
+    const id = ++seq.current;
+    setPending(query);
+    try {
+      const result = await searchApi.search(query, ctrl.signal);
+      if (id !== seq.current) return;
+      setOpenId(null);
+      setExpired(false);
+      onMemory((prev) => ({ ...prev, outcome: { kind: 'result', query, result, at: Date.now() } }));
+    } catch (err) {
+      if (id !== seq.current || isAbort(err) || isStatus(err, 401)) return; // 401 은 client 가 로그인 화면으로
+      if (isProblem(err, PROBLEM_SEARCH_DISABLED)) {
+        onDisabled();
+      } else if (isProblem(err, PROBLEM_SEARCH_UNAVAILABLE)) {
+        onMemory((prev) => ({ ...prev, outcome: { kind: 'unavailable', query } }));
+      } else if (isStatus(err, 400)) {
+        // 서버 detail 은 운영용 문구라 보여 주지 않는다
+        setFormError(`검색어를 확인해 주세요 (1~${MAX_QUERY_LENGTH}자).`);
+      } else {
+        onMemory((prev) => ({ ...prev, outcome: { kind: 'error', query, message: errorMessage(err) } }));
+      }
+    } finally {
+      if (id === seq.current) setPending(null);
+    }
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    void run(memory.draft);
+  }
+
+  const length = codePointLength(memory.draft);
+  const tooLong = length > MAX_QUERY_LENGTH;
+  const outcome = memory.outcome;
+
+  let body;
+  if (pending !== null) {
+    body = <Spinner label="검색 중" />;
+  } else if (!outcome) {
+    body = (
+      <EmptyState title="말하듯이 적어 영상을 찾아보세요">
+        예: ‘어제 저녁 넘어진 사람’, ‘오늘 강아지랑 있던 사람’. 날짜나 시간대를 넣으면 그 범위 안에서 찾습니다.
+      </EmptyState>
+    );
+  } else if (outcome.kind === 'unavailable') {
+    body = <ErrorState message={MESSAGE_UNAVAILABLE} onRetry={() => void run(outcome.query)} />;
+  } else if (outcome.kind === 'error') {
+    body = <ErrorState message={outcome.message} onRetry={() => void run(outcome.query)} />;
+  } else {
+    const { result } = outcome;
+    const conditions = describeInterpreted(result.interpreted, outcome.at);
+    body = (
+      <div className="search__results">
+        {conditions.length > 0 ? (
+          <p className="search__interp">
+            <span className="search__interp-label">검색 조건</span>
+            {conditions.join(' · ')}
+          </p>
+        ) : null}
+        {result.noMatch || result.items.length === 0 ? (
+          <EmptyState title="관련 영상을 찾을 수 없습니다">검색어를 바꾸거나 날짜·시간대를 넓혀 보세요.</EmptyState>
+        ) : (
+          <>
+            {expired ? (
+              <div className="refresh-error">
+                <FormMessage tone="info">영상 링크가 만료되었습니다. 같은 검색어로 다시 검색하면 새로 받습니다.</FormMessage>
+                <button type="button" className="btn btn--secondary btn--small" onClick={() => void run(outcome.query)}>
+                  다시 검색
+                </button>
+              </div>
+            ) : null}
+            <p className="muted search__count">결과 {result.items.length}건</p>
+            <ul className="feed">
+              {result.items.map((e) => (
+                <EventCard
+                  key={e.eventId}
+                  event={e}
+                  // 검색 결과로는 읽음 처리(seen)를 하지 않는다 — 안 읽음 표시만 보여 준다 (HANDOFF 3.5)
+                  highlight={e.unread}
+                  open={openId === e.eventId}
+                  onToggle={() => setOpenId((cur) => (cur === e.eventId ? null : e.eventId))}
+                  onExpired={() => setExpired(true)}
+                />
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <PageHead title="검색" sub="찾고 싶은 장면을 말하듯이 적어 보세요. 날짜·시간대도 알아듣습니다." />
+      <form className="search__form" role="search" onSubmit={onSubmit} noValidate>
+        <label className="visually-hidden" htmlFor={inputId}>
+          검색어
+        </label>
+        <input
+          id={inputId}
+          className="input search__input"
+          type="search"
+          value={memory.draft}
+          onChange={(e) => {
+            const draft = e.target.value;
+            onMemory((prev) => ({ ...prev, draft }));
+            setFormError(null);
+          }}
+          placeholder="예: 어제 저녁 넘어진 사람"
+          // 브라우저가 검색어를 입력 기록으로 저장하지 않게 (검색어도 사생활 정보)
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="search"
+          aria-invalid={tooLong || formError !== null}
+          aria-describedby={hintId}
+        />
+        <button type="submit" className="btn btn--primary" disabled={tooLong}>
+          {pending !== null ? '검색 중…' : '검색'}
+        </button>
+      </form>
+      <div id={hintId} className="search__hints">
+        {formError ? (
+          <p className="field__hint field__hint--bad" role="alert">
+            {formError}
+          </p>
+        ) : null}
+        {length >= QUERY_COUNTER_FROM ? (
+          <p className={`field__hint${tooLong ? ' field__hint--bad' : ''}`}>
+            {length}/{MAX_QUERY_LENGTH}자
+          </p>
+        ) : null}
+      </div>
+      {body}
+    </div>
+  );
+}

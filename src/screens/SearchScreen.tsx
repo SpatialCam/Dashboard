@@ -122,7 +122,8 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
     void run(memory.draft);
   }
 
-  const length = codePointLength(memory.draft);
+  // 앞뒤 공백은 보내지 않으므로(run 의 trim) 글자 수도 trim 기준 — 199자 + 뒤 공백이 막히지 않게
+  const length = codePointLength(memory.draft.trim());
   const tooLong = length > MAX_QUERY_LENGTH;
   const outcome = memory.outcome;
 
@@ -173,6 +174,8 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
                   open={openId === e.eventId}
                   onToggle={() => setOpenId((cur) => (cur === e.eventId ? null : e.eventId))}
                   onExpired={() => setExpired(true)}
+                  // 검색 결과는 클립 도착 신호로 다시 받지 않는다 → 기다리지 않게 할 일을 알려 준다
+                  clipPendingNote="영상이 아직 도착하지 않았습니다. 잠시 후 다시 검색해 보세요."
                 />
               ))}
             </ul>

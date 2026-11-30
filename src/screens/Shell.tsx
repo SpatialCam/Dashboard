@@ -142,8 +142,10 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
   const searchStateRef = useRef(searchState);
   searchStateRef.current = searchState;
   const probeSeq = useRef(0);
+  const probeInFlight = useRef(false);
   const probeSearch = useCallback(async () => {
     const id = ++probeSeq.current;
+    probeInFlight.current = true;
     setProbing(true);
     try {
       await searchApi.probe();
@@ -151,7 +153,10 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     } catch (err) {
       if (id === probeSeq.current && isProblem(err, PROBLEM_SEARCH_DISABLED)) setSearchState('disabled');
     } finally {
-      if (id === probeSeq.current) setProbing(false);
+      if (id === probeSeq.current) {
+        probeInFlight.current = false;
+        setProbing(false);
+      }
     }
   }, []);
 
@@ -159,12 +164,13 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     void probeSearch();
   }, [probeSearch]);
 
-  // 첫 연결은 위의 탐침과 겹치므로, 아직 모를 때만 다시 묻는다. 재연결(서버 재시작 가능)은 항상 다시 묻는다.
+  // 첫 연결은 위의 탐침과 겹치므로, 그 탐침이 끝났는데도 아직 모를 때(실패)만 다시 묻는다 — 시작 시 탐침이
+  // 두 번 나가지 않게. 재연결(서버 재시작 가능)은 항상 다시 묻는다.
   const streamOpened = useRef(false);
   useStreamRefresh([], () => {
     const reconnect = streamOpened.current;
     streamOpened.current = true;
-    if (reconnect || searchStateRef.current === 'unknown') void probeSearch();
+    if (reconnect || (searchStateRef.current === 'unknown' && !probeInFlight.current)) void probeSearch();
   });
 
   // 검색을 쓸 수 없는데 #/search 에 있으면(직접 입력·쓰다가 꺼짐) 이벤트 화면으로 — 안내는 띄우지 않는다

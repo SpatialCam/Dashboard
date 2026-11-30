@@ -91,9 +91,23 @@ interface EventCardProps {
   open: boolean;
   onToggle: () => void;
   onExpired: () => void;
+  /**
+   * 클립이 아직 없을 때의 안내. 기본은 피드 문구(클립 도착 신호로 목록이 다시 받아져 자동으로 나타남).
+   * 신호로 다시 받지 않는 화면(검색)은 사용자가 할 일을 알려 주는 문구를 넘긴다.
+   */
+  clipPendingNote?: string;
 }
 
-export function EventCard({ event: e, highlight, open, onToggle, onExpired }: EventCardProps) {
+const CLIP_PENDING_LIVE = '영상이 아직 도착하지 않았습니다. 도착하면 여기에 자동으로 나타납니다.';
+
+export function EventCard({
+  event: e,
+  highlight,
+  open,
+  onToggle,
+  onExpired,
+  clipPendingNote = CLIP_PENDING_LIVE,
+}: EventCardProps) {
   const info = typeInfo(e);
   const person = personLabel(e);
   const companions = companionsLabel(e);
@@ -134,16 +148,16 @@ export function EventCard({ event: e, highlight, open, onToggle, onExpired }: Ev
       </button>
       {open ? (
         <div id={panelId} className="ev__panel">
-          <ClipPanel clip={e.clip} onExpired={onExpired} />
+          <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
         </div>
       ) : null}
     </li>
   );
 }
 
-function ClipPanel({ clip, onExpired }: { clip: Clip | null; onExpired: () => void }) {
+function ClipPanel({ clip, onExpired, pendingNote }: { clip: Clip | null; onExpired: () => void; pendingNote: string }) {
   if (!clip) {
-    return <p className="clip-note">영상이 아직 도착하지 않았습니다. 도착하면 여기에 자동으로 나타납니다.</p>;
+    return <p className="clip-note">{pendingNote}</p>;
   }
   if (clip.contentType !== 'video/mp4') {
     return <p className="clip-note">이 형식의 영상({clip.contentType})은 브라우저에서 재생할 수 없습니다.</p>;

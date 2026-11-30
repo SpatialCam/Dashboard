@@ -112,13 +112,18 @@ export function periodLabel(fromIso: string | null, toIso: string | null, nowMs:
   return `${start} ~ ${dateLabel(t, now)} ${two(t.hour)}:${two(t.minute)}`;
 }
 
-/** KST 시 목록 → "18–22시", 떨어져 있으면 "1–3시, 13–15시". 끝은 마지막 시 + 1 (23 이 끝이면 24시). */
+/**
+ * KST 시 목록 → "18–22시", 떨어져 있으면 "1–3시, 13–15시". 끝은 마지막 시 + 1 (23 이 끝이면 24시).
+ * 서버는 자정을 넘는 시간대를 0–23 안으로 접어서 준다(날짜 없는 "밤 12시" = [0, 23], "밤이나 새벽" = [0..5, 20..23])
+ * → 23 과 0 이 둘 다 있으면 끝 구간과 첫 구간을 이어 "23–1시", "20–6시" 로 쓴다(24개 전부면 이을 것이 없다).
+ */
 export function hoursLabel(hours: readonly number[] | null | undefined): string | null {
   if (!hours || hours.length === 0) return null;
   const sorted = [...new Set(hours.filter((h) => Number.isInteger(h) && h >= 0 && h <= 23))].sort((a, b) => a - b);
   const first = sorted[0];
   if (first === undefined) return null;
-  const ranges: string[] = [];
+  /** [시작, 끝) — 끝은 마지막 시 + 1 */
+  const ranges: [number, number][] = [];
   let start = first;
   let prev = first;
   for (const h of sorted.slice(1)) {
@@ -126,12 +131,20 @@ export function hoursLabel(hours: readonly number[] | null | undefined): string 
       prev = h;
       continue;
     }
-    ranges.push(`${start}–${prev + 1}시`);
+    ranges.push([start, prev + 1]);
     start = h;
     prev = h;
   }
-  ranges.push(`${start}–${prev + 1}시`);
-  return ranges.join(', ');
+  ranges.push([start, prev + 1]);
+  const head = ranges[0];
+  const tail = ranges[ranges.length - 1];
+  if (ranges.length > 1 && head && tail && head[0] === 0 && tail[1] === 24) {
+    // 자정을 넘는 구간: [23,24) + [0,1) → 23–1시. 시각 순서상 늦은 구간이라 맨 뒤에 둔다
+    ranges.shift();
+    ranges.pop();
+    ranges.push([tail[0], head[1]]);
+  }
+  return ranges.map(([s, e]) => `${s}–${e}시`).join(', ');
 }
 
 /** 받침 유무로 "으로"/"로" (ㄹ 받침은 "로"). 한글 음절로 끝나지 않으면 "(으)로". */

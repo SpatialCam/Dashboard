@@ -49,6 +49,18 @@ describe('hoursLabel', () => {
     assert.equal(hoursLabel(null), null);
     assert.equal(hoursLabel([]), null);
   });
+  test('자정을 넘는 시간대 (날짜 없는 "밤 12시" = [0, 23]) → 23–1시', () => {
+    assert.equal(hoursLabel([0, 23]), '23–1시');
+  });
+  test('자정을 넘는 시간대 ("밤이나 새벽" = [0..5, 20..23]) → 20–6시', () => {
+    assert.equal(hoursLabel([0, 1, 2, 3, 4, 5, 20, 21, 22, 23]), '20–6시');
+  });
+  test('자정을 넘는 구간 + 떨어진 구간 → 자정 구간은 맨 뒤', () => {
+    assert.equal(hoursLabel([0, 1, 12, 13, 23]), '12–14시, 23–2시');
+  });
+  test('24시간 전부면 잇지 않는다', () => {
+    assert.equal(hoursLabel(Array.from({ length: 24 }, (_, h) => h)), '0–24시');
+  });
 });
 
 describe('periodLabel', () => {
@@ -87,6 +99,22 @@ describe('periodLabel', () => {
   });
   test('날짜 조건 없음', () => {
     assert.equal(periodLabel(null, null, NOW), null);
+  });
+  test('시작만 있음 → "이후"', () => {
+    assert.equal(periodLabel('2026-11-29T00:00:00+09:00', null, NOW), '11월 29일 이후');
+  });
+  test('끝만 있음 → "까지" (끝은 제외 경계라 그 전날)', () => {
+    assert.equal(periodLabel(null, '2026-11-30T00:00:00+09:00', NOW), '11월 29일까지');
+  });
+  test('"최근" (기준 −7일, 자정 경계 아님) → 시각까지', () => {
+    assert.equal(
+      periodLabel('2026-11-23T15:00:00+09:00', '2026-11-30T15:00:00+09:00', NOW),
+      '11월 23일 15:00 ~ 11월 30일 15:00',
+    );
+  });
+  test('잘못된 ISO 는 없는 것으로 본다', () => {
+    assert.equal(periodLabel('not-a-date', 'also-bad', NOW), null);
+    assert.equal(periodLabel('2026-11-29T00:00:00+09:00', 'bad', NOW), '11월 29일 이후');
   });
 });
 
@@ -133,6 +161,12 @@ describe('describeInterpreted', () => {
     assert.deepEqual(
       describeInterpreted({ from: null, to: null, hours: null, people: ['엄마'], text: '' }, NOW),
       ['엄마', '조건에 맞는 최근 이벤트'],
+    );
+  });
+  test('날짜 없는 "밤 12시 넘어진 사람" → 23–1시', () => {
+    assert.deepEqual(
+      describeInterpreted({ from: null, to: null, hours: [0, 23], people: [], text: '넘어진 사람' }, NOW),
+      ['23–1시', '‘넘어진 사람’으로 검색'],
     );
   });
   test('조건 없음 ("?") → 빈 배열', () => {

@@ -1,0 +1,14 @@
+// tests/ 타입 검사용 최소 선언 — 테스트가 쓰는 node:test·node:assert 함수만.
+// @types/node 를 의존성으로 들이지 않으려는 것(HANDOFF 6.5 의존성 최소화). 쓰는 함수가 늘면 여기에 더한다.
+declare module 'node:test' {
+  export function describe(name: string, fn: () => void): void;
+  export function test(name: string, fn: () => void | Promise<void>): void;
+}
+
+declare module 'node:assert/strict' {
+  const assert: {
+    equal(actual: unknown, expected: unknown, message?: string): void;
+    deepEqual(actual: unknown, expected: unknown, message?: string): void;
+  };
+  export default assert;
+}

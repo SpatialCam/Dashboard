@@ -169,6 +169,25 @@ describe('describeInterpreted', () => {
       ['23–1시', '‘넘어진 사람’으로 검색'],
     );
   });
+  test('문장부호만 남은 text ("?" — 서버는 그대로 돌려줌) → 의미 문장 표시 생략', () => {
+    assert.deepEqual(describeInterpreted({ from: null, to: null, hours: null, people: [], text: '?' }, NOW), []);
+    assert.deepEqual(describeInterpreted({ from: null, to: null, hours: null, people: [], text: ' ...!? ' }, NOW), []);
+  });
+  test('문장부호만 + 날짜 조건 → 필터만 질의처럼', () => {
+    assert.deepEqual(
+      describeInterpreted(
+        { from: '2026-11-29T00:00:00+09:00', to: '2026-11-30T00:00:00+09:00', hours: null, people: [], text: '?' },
+        NOW,
+      ),
+      ['11월 29일(어제)', '조건에 맞는 최근 이벤트'],
+    );
+  });
+  test('숫자만 있어도 의미 문장으로 본다', () => {
+    assert.deepEqual(
+      describeInterpreted({ from: null, to: null, hours: null, people: [], text: '3번' }, NOW),
+      ['‘3번’으로 검색'],
+    );
+  });
   test('조건 없음 ("?") → 빈 배열', () => {
     assert.deepEqual(describeInterpreted({ from: null, to: null, hours: null, people: [], text: '' }, NOW), []);
   });

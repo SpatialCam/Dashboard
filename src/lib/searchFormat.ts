@@ -158,6 +158,16 @@ export function josaEuro(word: string): string {
 }
 
 /**
+ * 의미 문장으로 보여 줄 만한가: 글자·숫자(\p{L}\p{N})가 하나라도 있어야 한다. 서버는 "?" 같은 문장부호만 남은
+ * 문장도 text 로 그대로 돌려주는데(검색은 하지 않고 noMatch), "‘?’(으)로 검색" 은 해석으로서 의미가 없다.
+ * 서버 계약은 그대로 두고 표시만 생략한다.
+ */
+function meaningfulText(text: string | null | undefined): string {
+  const t = (text ?? '').trim();
+  return /[\p{L}\p{N}]/u.test(t) ? t : '';
+}
+
+/**
  * 서버 해석 → 화면 한 줄의 조각들(" · " 로 잇는다). 예:
  * ["11월 29일(어제)", "18–22시", "‘넘어진 사람’으로 검색"]. 조건이 하나도 없으면 빈 배열.
  * 의미 문장이 비고 조건만 있으면 "조건에 맞는 최근 이벤트"(필터만 질의 — 최신순).
@@ -170,7 +180,7 @@ export function describeInterpreted(i: SearchInterpreted, nowMs: number): string
   if (hours) parts.push(hours);
   const people = (i.people ?? []).filter((p) => p.trim() !== '');
   if (people.length > 0) parts.push(people.join(', '));
-  const text = (i.text ?? '').trim();
+  const text = meaningfulText(i.text);
   if (text) parts.push(`‘${text}’${josaEuro(text)} 검색`);
   else if (parts.length > 0) parts.push('조건에 맞는 최근 이벤트');
   return parts;

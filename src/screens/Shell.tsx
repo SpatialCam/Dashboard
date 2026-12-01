@@ -3,7 +3,7 @@ import { authApi, cameraApi, eventApi, searchApi } from '../api/endpoints';
 import { ROLE_USER, type Camera, type Me } from '../api/types';
 import { useToast } from '../components/Toasts';
 import { ErrorState, Spinner } from '../components/ui';
-import { isStatus, errorMessage, isProblem, PROBLEM_SEARCH_DISABLED } from '../lib/errors';
+import { isStatus, errorMessage } from '../lib/errors';
 import { StreamClient, type StreamStatus } from '../realtime/stream';
 import { StreamProvider, useStreamRefresh, useStreamSignal, useStreamStatus } from '../realtime/StreamContext';
 import { CamerasScreen } from './CamerasScreen';
@@ -133,10 +133,10 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     if (guided && !isTabRoute(route)) navigate('candidates', { replace: true });
   }, [guided, route, navigate]);
 
-  // ---- 검색 탭: 서버가 검색을 켰을 때만 보인다 (rag.enabled=false 면 503 search-disabled → 조용히 숨김) ----
-  // 서버에 상태 조회 경로가 없어 조건 없는 질의 "?" 로 탐침한다(searchApi.probe). 처음엔 숨김, 200 이면 표시,
-  // disabled 면 숨김 유지, 그 밖의 실패(네트워크·5xx)는 지금 상태 유지. 설정은 서버 재시작으로만 바뀌므로
-  // 앱을 열 때와 SSE 재연결 때 다시 확인한다.
+  // ---- 검색 탭: 서버가 검색을 켰을 때만 보인다 (GET /api/search/status 의 enabled) ----
+  // 처음엔 숨김, enabled=true 면 표시, false 면 숨김 유지, 조회 실패(네트워크·5xx)는 지금 상태 유지.
+  // 설정은 서버 재시작으로만 바뀌므로 앱을 열 때와 SSE 재연결 때 다시 확인한다. 쓰는 중에 꺼지면 검색 요청의
+  // 503 search-disabled 로도 숨긴다(onSearchDisabled).
   const [searchState, setSearchState] = useState<'unknown' | 'enabled' | 'disabled'>('unknown');
   const [probing, setProbing] = useState(true);
   const searchStateRef = useRef(searchState);
@@ -148,10 +148,10 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     probeInFlight.current = true;
     setProbing(true);
     try {
-      await searchApi.probe();
-      if (id === probeSeq.current) setSearchState('enabled');
-    } catch (err) {
-      if (id === probeSeq.current && isProblem(err, PROBLEM_SEARCH_DISABLED)) setSearchState('disabled');
+      const { enabled } = await searchApi.status();
+      if (id === probeSeq.current) setSearchState(enabled === true ? 'enabled' : 'disabled');
+    } catch {
+      // 일시 장애 — 지금 상태 유지 (401 은 client 가 로그인 화면으로 보낸다)
     } finally {
       if (id === probeSeq.current) {
         probeInFlight.current = false;
@@ -164,7 +164,7 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     void probeSearch();
   }, [probeSearch]);
 
-  // 첫 연결은 위의 탐침과 겹치므로, 그 탐침이 끝났는데도 아직 모를 때(실패)만 다시 묻는다 — 시작 시 탐침이
+  // 첫 연결은 위의 조회와 겹치므로, 그 조회가 끝났는데도 아직 모를 때(실패)만 다시 묻는다 — 시작 시 조회가
   // 두 번 나가지 않게. 재연결(서버 재시작 가능)은 항상 다시 묻는다.
   const streamOpened = useRef(false);
   useStreamRefresh([], () => {

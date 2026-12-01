@@ -84,13 +84,10 @@ export const searchApi = {
     request<SearchResult>('/api/search', { method: 'POST', body: { query }, signal }),
 
   /**
-   * 검색 가능 여부 탐침. 조건 없는 질의 "?" 는 서버가 임베딩·Qdrant 호출 없이 판정한다(rag_design 8.3):
-   * 켜져 있으면 200 noMatch, rag.enabled=false 면 503 search-disabled. 서버 쪽 비용은 내 카메라 조회 1회와
-   * 검색 INFO 로그 1줄(length=1, 원문 없음) — 서버의 검색 지연·결과 수 집계에 탐침이 섞인다.
-   * 서버에 상태 조회 경로가 생기면 이것만 바꾼다.
+   * 검색 기능이 켜져 있는가 (GET /api/search/status, 서버 6-3). 부작용·의존 서비스 호출 없음, CSRF 불필요.
+   * enabled 는 설정(rag.enabled)만 뜻한다 — 켜져 있어도 개별 검색은 503 search-unavailable 일 수 있다.
    */
-  probe: (signal?: AbortSignal) =>
-    request<SearchResult>('/api/search', { method: 'POST', body: { query: '?' }, signal }),
+  status: (signal?: AbortSignal) => request<{ enabled: boolean }>('/api/search/status', { signal }),
 };
 
 /** 이벤트 피드 (/api/events, USER). 최신순, before(서버가 준 occurredAt 그대로)로 더 보기. */

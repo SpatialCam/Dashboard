@@ -49,9 +49,9 @@ function Candidates() {
   const [selected, setSelected] = useState<string[]>([]);
   const [dialog, setDialog] = useState<DialogState>(null);
 
-  const refreshAll = useCallback(() => {
-    void unknowns.reload();
-    void profiles.reload();
+  // 두 목록을 다시 받는다. reload 는 실패·취소에도 resolve 하므로 기다려도 멈추지 않는다
+  const refreshAll = useCallback(async () => {
+    await Promise.all([unknowns.reload(), profiles.reload()]);
   }, [unknowns.reload, profiles.reload]);
 
   // 새 후보·썸네일 도착 → 후보 재조회. 사람 등록·변경 → 후보(묶인 후보가 빠짐)와 사람(붙이기 대상) 재조회.
@@ -106,20 +106,23 @@ function Candidates() {
       const failure = mutationFailure(err);
       if (failure.kind !== 'none') toast.push(failure.message, 'error');
     }
-    refreshAll();
+    // 목록이 다시 올 때까지 카드 버튼의 잠금을 유지한다(useSingleFlight 가 이 Promise 를 기다림) — 그 전에 풀리면
+    // 아직 남아 있는 같은 카드를 또 눌러 409 "먼저 처리됨" 이 뜬다
+    await refreshAll();
   }
 
+  // 다이얼로그는 여기서 닫히므로(잠금도 함께 사라짐) 재조회를 기다리지 않는다
   function onDone(message: string) {
     setDialog(null);
     setSelected([]);
     toast.push(message, 'success');
-    refreshAll();
+    void refreshAll();
   }
 
   function onStale(message: string) {
     setDialog(null);
     toast.push(message, 'error');
-    refreshAll();
+    void refreshAll();
   }
 
   let body;

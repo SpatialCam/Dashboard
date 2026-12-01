@@ -4,6 +4,7 @@ import { ROLE_USER, type Camera, type Me } from '../api/types';
 import { useToast } from '../components/Toasts';
 import { ErrorState, Spinner } from '../components/ui';
 import { isStatus, errorMessage } from '../lib/errors';
+import { useSingleFlight } from '../lib/useSingleFlight';
 import { StreamClient, type StreamStatus } from '../realtime/stream';
 import { StreamProvider, useStreamRefresh, useStreamSignal, useStreamStatus } from '../realtime/StreamContext';
 import { CamerasScreen } from './CamerasScreen';
@@ -101,7 +102,8 @@ function ConnectionStatus() {
 function ShellBody({ me, route, navigate, onLogout }: Props) {
   const toast = useToast();
   const [cameras, setCameras] = useState<CamerasState>({ status: 'loading' });
-  const [loggingOut, setLoggingOut] = useState(false);
+  // 로그아웃은 멱등이지만 다른 상태 변경 버튼과 같은 잠금으로 (useSingleFlight)
+  const { busy: loggingOut, run: runLogout } = useSingleFlight();
   const [guided, setGuided] = useState(false);
 
   const reloadCameras = useCallback(async () => {
@@ -250,11 +252,8 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     }
   });
 
-  async function logout() {
-    if (loggingOut) return;
-    setLoggingOut(true);
-    await onLogout();
-    setLoggingOut(false);
+  function logout() {
+    void runLogout(onLogout);
   }
 
   const active: TabRoute | null = isTabRoute(route) ? route : null;
@@ -302,7 +301,7 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
           <span className="topbar__user" title={me.username}>
             {me.username}
           </span>
-          <button type="button" className="btn btn--ghost btn--small" onClick={logout} disabled={loggingOut}>
+          <button type="button" className="btn btn--ghost btn--small" onClick={logout} disabled={loggingOut} aria-busy={loggingOut || undefined}>
             로그아웃
           </button>
         </div>

@@ -1290,6 +1290,20 @@ input {
   font-size: 0.9rem;
 }
 
+.clip-note__link {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.clip-note__hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
 .feed__more {
   display: flex;
   flex-direction: column;

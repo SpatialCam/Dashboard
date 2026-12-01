@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
+import { isPhotoOnly } from '../lib/eventKinds';
 import { formatDateTime } from '../lib/format';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
@@ -148,10 +149,30 @@ export function EventCard({
       </button>
       {open ? (
         <div id={panelId} className="ev__panel">
-          <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
+          {!e.clip && isPhotoOnly(e.type) ? (
+            <PhotoOnlyNote />
+          ) : (
+            <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
+          )}
         </div>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * 처음 보는 사람 이벤트: 엣지가 영상을 만들지 않는다 → "도착 대기" 대신 사진이 있는 곳을 안내한다.
+ * 이벤트 응답에는 사진 링크가 없다(서버 6-3 에 EventView.snapshotUrl 요청 — 오면 여기서 사진을 보여 준다).
+ */
+function PhotoOnlyNote() {
+  return (
+    <p className="clip-note">
+      이 이벤트는 영상 대신 사진만 저장됩니다.{' '}
+      <a className="clip-note__link" href="#/candidates">
+        후보 화면에서 보기
+      </a>
+      <span className="clip-note__hint">이미 이름을 붙인 사람은 ‘등록된 사람’ 화면에 있습니다.</span>
+    </p>
   );
 }
 

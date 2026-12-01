@@ -34,11 +34,25 @@ function compareInstant(a: [number, number], b: [number, number]): number {
 
 /**
  * u 의 제안("다른 후보와 비슷함")이 가리키는 후보. 이름 있는 제안·제안 없음·대상을 정할 수 없으면 null.
+ *
+ * - 서버 6-3 부터: suggestion.targetEventId 가 그 행이다. 목록(미할당 후보)에 없거나(이미 이름이 붙었거나 삭제된 사람에
+ *   묶인 행, 목록 밖) 같은 카메라가 아니면 null. null 이면 대상 없음.
+ * - targetEventId 를 모르는 구 서버(undefined)일 때만 아래 as-of 규칙으로 고른다.
  * 규칙상 대상이 u 자신이면 더 오래된 행으로 내려가지 않고 null (서버도 그 행을 가리킨다).
  */
 export function pickSimilar(u: Unknown, list: readonly Unknown[]): Unknown | null {
   const s = u.suggestion;
   if (!s || s.name || !s.localId) return null;
+  if (s.targetEventId !== undefined) {
+    if (s.targetEventId === null || s.targetEventId === u.eventId) return null;
+    const target = list.find((c) => c.eventId === s.targetEventId);
+    return target && target.cameraId === u.cameraId ? target : null;
+  }
+  return pickByAsOf(u, s.localId, list);
+}
+
+/** 구 서버 fallback: 서버 LocalIdResolution 과 같은 규칙으로 직접 고른다. */
+function pickByAsOf(u: Unknown, localId: string, list: readonly Unknown[]): Unknown | null {
   const base = instant(u.detectedAt);
   if (!base) return null;
   const limit: [number, number] = [base[0] + AS_OF_TOLERANCE_MS, base[1]];
@@ -46,7 +60,7 @@ export function pickSimilar(u: Unknown, list: readonly Unknown[]): Unknown | nul
   let best: Unknown | null = null;
   let bestAt: [number, number] | null = null;
   for (const c of list) {
-    if (c.cameraId !== u.cameraId || c.localId !== s.localId) continue;
+    if (c.cameraId !== u.cameraId || c.localId !== localId) continue;
     const at = instant(c.detectedAt);
     if (!at || compareInstant(at, limit) > 0) continue;
     const order = bestAt ? compareInstant(at, bestAt) : 1;
@@ -56,4 +70,15 @@ export function pickSimilar(u: Unknown, list: readonly Unknown[]): Unknown | nul
     }
   }
   return best && best.eventId !== u.eventId ? best : null;
+}
+
+const RANDOM_LOCAL_ID = /^unknown-([0-9a-f]{16})$/i;
+
+/**
+ * 화면 표시용 로컬 id. 새 엣지는 unknown-<16 hex>(64비트 무작위)라 길다 → 앞 6자리로 줄인다(unknown-3f9a0c).
+ * 옛 unknown-N 과 그 밖의 값은 그대로. 표시 전용 — 비교·요청에는 원래 값을 쓴다.
+ */
+export function shortLocalId(localId: string): string {
+  const m = RANDOM_LOCAL_ID.exec(localId);
+  return m?.[1] ? `unknown-${m[1].slice(0, 6)}` : localId;
 }

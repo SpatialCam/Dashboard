@@ -1297,6 +1297,23 @@ input {
   text-underline-offset: 3px;
 }
 
+.ev-photo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ev-photo__img {
+  width: min(100%, 240px);
+  aspect-ratio: 1;
+  border-radius: 10px;
+}
+
+.ev-photo__note {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
 .clip-note__hint {
   display: block;
   margin-top: 4px;

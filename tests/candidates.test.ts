@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Suggestion, Unknown } from '../src/api/types.ts';
-import { pickSimilar } from '../src/lib/candidates.ts';
-import { isPhotoOnly } from '../src/lib/eventKinds.ts';
+import { pickSimilar, shortLocalId } from '../src/lib/candidates.ts';
+import { isPhotoOnly, subjectLabel } from '../src/lib/eventKinds.ts';
 
 function unknown(eventId: string, localId: string, detectedAt: string, extra: Partial<Unknown> = {}): Unknown {
   return { eventId, cameraId: 'cam-1', localId, detectedAt, snapshotUrl: null, suggestion: null, ...extra };
@@ -18,7 +18,43 @@ function ids(u: Unknown | null): string | null {
   return u ? u.eventId : null;
 }
 
-describe('pickSimilar — 서버 as-of 규칙', () => {
+describe('pickSimilar — 서버 targetEventId 우선 (6-3)', () => {
+  const run1 = unknown('r1-a', 'unknown-0', '2026-12-01T01:00:00Z');
+  const run2 = unknown('r2-a', 'unknown-0', '2026-12-01T02:00:00Z');
+  const withTarget = (target: string | null) => ({ ...similarTo('unknown-0'), targetEventId: target });
+
+  test('targetEventId 가 가리키는 후보를 고른다 — as-of 규칙과 달라도 서버를 따른다', () => {
+    const u = unknown('r2-b', 'unknown-1', '2026-12-01T02:10:00Z', { suggestion: withTarget('r1-a') });
+    assert.equal(ids(pickSimilar(u, [u, run2, run1])), 'r1-a');
+  });
+
+  test('targetEventId 가 null 이면 대상 없음 — as-of 로 내려가지 않는다', () => {
+    const u = unknown('r2-b', 'unknown-1', '2026-12-01T02:10:00Z', { suggestion: withTarget(null) });
+    assert.equal(pickSimilar(u, [u, run2, run1]), null);
+  });
+
+  test('목록에 없는 대상(이미 등록·목록 밖)이면 버튼 숨김', () => {
+    const u = unknown('r2-b', 'unknown-1', '2026-12-01T02:10:00Z', { suggestion: withTarget('gone') });
+    assert.equal(pickSimilar(u, [u, run2, run1]), null);
+  });
+
+  test('자기 자신·다른 카메라를 가리키면 null', () => {
+    const self = unknown('self', 'unknown-1', '2026-12-01T02:10:00Z', { suggestion: withTarget('self') });
+    assert.equal(pickSimilar(self, [self, run2]), null);
+    const otherCam = unknown('cam2', 'unknown-0', '2026-12-01T02:00:00Z', { cameraId: 'cam-2' });
+    const u = unknown('u', 'unknown-1', '2026-12-01T02:10:00Z', { suggestion: withTarget('cam2') });
+    assert.equal(pickSimilar(u, [u, otherCam]), null);
+  });
+
+  test('이름 있는 제안이면 targetEventId 가 있어도 null (붙이기 버튼 쪽)', () => {
+    const u = unknown('u', 'unknown-1', '2026-12-01T02:10:00Z', {
+      suggestion: { profileId: 'p-1', name: '엄마', localId: 'unknown-0', score: 0.6, targetEventId: 'r2-a' },
+    });
+    assert.equal(pickSimilar(u, [u, run2]), null);
+  });
+});
+
+describe('pickSimilar — 구 서버(targetEventId 없음) fallback: 서버 as-of 규칙', () => {
   // 엣지 실행 3번에서 각각 unknown-0 이 생긴 상황 (번호 재사용)
   const run1 = unknown('r1-a', 'unknown-0', '2026-12-01T01:00:00Z');
   const run2 = unknown('r2-a', 'unknown-0', '2026-12-01T02:00:00Z');
@@ -102,6 +138,40 @@ describe('pickSimilar — 서버 as-of 규칙', () => {
     const broken = unknown('broken', 'unknown-0', '???');
     const ok = unknown('ok', 'unknown-0', '2026-12-01T05:00:00Z');
     assert.equal(ids(pickSimilar(u, [broken, ok, u])), 'ok');
+  });
+});
+
+describe('shortLocalId — 화면 표시용 로컬 id', () => {
+  test('unknown-<16 hex> 는 앞 6자리로 (대소문자 무관)', () => {
+    assert.equal(shortLocalId('unknown-3f9a0c1b2d3e4f50'), 'unknown-3f9a0c');
+    assert.equal(shortLocalId('unknown-3F9A0C1B2D3E4F50'), 'unknown-3F9A0C');
+  });
+
+  test('옛 unknown-N·형식이 다른 값은 그대로', () => {
+    for (const v of ['unknown-0', 'unknown-12', 'unknown-3f9a0c1b2d3e4f5', 'unknown-3f9a0c1b2d3e4f500', 'unknown-zz9a0c1b2d3e4f50', 'p-1', '']) {
+      assert.equal(shortLocalId(v), v);
+    }
+  });
+});
+
+describe('subjectLabel — 카드의 주체 표기 (classId)', () => {
+  test('사람: 이름, 없으면 미등록 사람 (localId 가 없어도)', () => {
+    assert.equal(subjectLabel({ classId: 0, personName: '엄마', localId: 'unknown-0' }), '엄마');
+    assert.equal(subjectLabel({ classId: 0, personName: null, localId: 'unknown-0' }), '미등록 사람');
+    assert.equal(subjectLabel({ classId: 0, personName: null, localId: null }), '미등록 사람');
+  });
+
+  test('고양이·개는 종류 이름', () => {
+    assert.equal(subjectLabel({ classId: 15, personName: null, localId: null }), '고양이');
+    assert.equal(subjectLabel({ classId: 16, personName: null, localId: null }), '강아지');
+  });
+
+  test('그 밖의 클래스·구 서버(classId 없음)는 이전 표기', () => {
+    assert.equal(subjectLabel({ classId: 2, personName: null, localId: null }), null);
+    const legacy = { personName: null, localId: 'unknown-0' } as unknown as Parameters<typeof subjectLabel>[0];
+    assert.equal(subjectLabel(legacy), '미등록 사람');
+    const legacyNone = { personName: null, localId: null } as unknown as Parameters<typeof subjectLabel>[0];
+    assert.equal(subjectLabel(legacyNone), null);
   });
 });
 

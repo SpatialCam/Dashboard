@@ -5,7 +5,7 @@ import { Dialog } from '../components/Dialog';
 import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
-import { pickSimilar } from '../lib/candidates';
+import { pickSimilar, shortLocalId } from '../lib/candidates';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
 import { useStreamRefresh } from '../realtime/StreamContext';
@@ -149,8 +149,8 @@ function Candidates() {
                 : s.localId
                   ? { profileId: s.profileId, name: null }
                   : null;
-            // 엣지가 재시작하면 같은 localId 가 다른 사람에게 다시 붙는다 → localId 만으로 찾지 않고 서버의 as-of
-            // 규칙으로 그 제안이 가리킨 행을 고른다. 정할 수 없으면 버튼을 숨긴다 (lib/candidates.ts)
+            // 같은 localId 가 여러 사람에게 있을 수 있다(옛 엣지는 재시작마다 번호 재사용) → localId 만으로 찾지 않고
+            // 서버가 고른 행(targetEventId, 구 서버면 같은 as-of 규칙)을 쓴다. 정할 수 없으면 버튼을 숨긴다 (lib/candidates.ts)
             const similar = pickSimilar(u, data) ?? undefined;
             return (
               <CandidateCard
@@ -263,7 +263,7 @@ function CandidateCard({
   return (
     <li className={`cand${selected ? ' cand--selected' : ''}${blocked ? ' cand--blocked' : ''}`}>
       <label className="cand__main" htmlFor={checkboxId}>
-        <SignedImage url={u.snapshotUrl} alt={`감지된 사람 ${u.localId}`} className="cand__thumb" onExpired={onExpired} />
+        <SignedImage url={u.snapshotUrl} alt={`감지된 사람 ${shortLocalId(u.localId)}`} className="cand__thumb" onExpired={onExpired} />
         <span className="cand__check">
           <input id={checkboxId} type="checkbox" checked={selected} disabled={blocked} onChange={onToggle} />
           <span className="visually-hidden">선택</span>

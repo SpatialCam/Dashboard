@@ -1,12 +1,14 @@
 import { useRef } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
-import { isPhotoOnly } from '../lib/eventKinds';
+import { CLASS_PERSON, isPhotoOnly, nonPersonKind, subjectLabel } from '../lib/eventKinds';
+import { SignedImage } from './SignedImage';
 import { formatDateTime } from '../lib/format';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
 /*
- * 이벤트 카드 1장 (피드·검색 공용): 종류 아이콘·문구, 시각·사람·카메라, "함께: …", 설명, 펼치면 클립(감지 시점부터 재생).
- * 서버 데이터는 텍스트로만 렌더하고, 영상·포스터 주소는 useSignedSrc(http·https 만, 만료 시 onExpired 1회)를 거친다.
+ * 이벤트 카드 1장 (피드·검색 공용): 종류 아이콘·문구, 시각·주체(사람 이름·동물 종류)·카메라, "함께: …", 설명,
+ * 펼치면 클립(감지 시점부터 재생) — 처음 보는 사람은 클립 대신 사진.
+ * 서버 데이터는 텍스트로만 렌더하고, 영상·포스터·사진 주소는 useSignedSrc(http·https 만, 만료 시 onExpired 1회)를 거친다.
  */
 
 interface TypeInfo {
@@ -34,27 +36,6 @@ function typeInfo(e: FeedEvent): TypeInfo {
       return { label: '이동', tone: 'normal', icon: ICON_MOVE };
     default:
       return { label: `기타 이벤트 (${e.typeCode})`, tone: 'normal', icon: ICON_OTHER };
-  }
-}
-
-/** 주체의 사람 표시. 사람이 아닌 주체(고양이·개 등)는 서버가 localId·personName 을 null 로 준다 → 표시 없음. */
-function personLabel(e: FeedEvent): string | null {
-  if (e.personName) return e.personName;
-  if (e.localId) return '미등록 사람';
-  return null;
-}
-
-const CLASS_PERSON = 0;
-
-/** 사람이 아닌 대상의 종류 이름과 셀 단위 (엣지 판정 대상: COCO 15 고양이, 16 개). */
-function nonPersonKind(classId: number): { name: string; unit: string } {
-  switch (classId) {
-    case 15:
-      return { name: '고양이', unit: '마리' };
-    case 16:
-      return { name: '강아지', unit: '마리' };
-    default:
-      return { name: '기타 대상', unit: '개' };
   }
 }
 
@@ -110,7 +91,8 @@ export function EventCard({
   clipPendingNote = CLIP_PENDING_LIVE,
 }: EventCardProps) {
   const info = typeInfo(e);
-  const person = personLabel(e);
+  const subject = subjectLabel(e);
+  const photoOnly = !e.clip && isPhotoOnly(e.type);
   const companions = companionsLabel(e);
   const panelId = `ev-panel-${e.eventId}`;
   return (
@@ -128,7 +110,7 @@ export function EventCard({
           </span>
           <span className="ev__meta">
             {formatDateTime(e.occurredAt)}
-            {person ? <> · {person}</> : null} · <span className="mono">{e.cameraId}</span>
+            {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
           </span>
           {companions ? <span className="ev__with">함께: {companions}</span> : null}
           {e.description ? <span className="ev__desc">{e.description}</span> : null}
@@ -141,6 +123,8 @@ export function EventCard({
               </svg>
               영상
             </span>
+          ) : photoOnly && e.snapshotUrl ? (
+            <span className="ev__clip">사진</span>
           ) : null}
           <svg className="ev__chevron" viewBox="0 0 24 24" aria-hidden="true">
             <path d="m6 9 6 6 6-6" />
@@ -149,8 +133,8 @@ export function EventCard({
       </button>
       {open ? (
         <div id={panelId} className="ev__panel">
-          {!e.clip && isPhotoOnly(e.type) ? (
-            <PhotoOnlyNote />
+          {photoOnly ? (
+            <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
           ) : (
             <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
           )}
@@ -161,18 +145,31 @@ export function EventCard({
 }
 
 /**
- * 처음 보는 사람 이벤트: 엣지가 영상을 만들지 않는다 → "도착 대기" 대신 사진이 있는 곳을 안내한다.
- * 이벤트 응답에는 사진 링크가 없다(서버 6-3 에 EventView.snapshotUrl 요청 — 오면 여기서 사진을 보여 준다).
+ * 처음 보는 사람 이벤트: 엣지가 영상을 만들지 않고 사진(스냅샷)만 보낸다 → 클립 대신 사진.
+ * 사진은 업로드가 비동기라 이벤트 직후엔 null 이 흔하다 — 저장되면 서버가 event.updated 를 보내 피드가 다시 받는다.
+ * 링크가 만료돼 로드에 실패하면 onExpired(목록 재조회, 1회).
  */
-function PhotoOnlyNote() {
+function PhotoPanel({ url, onExpired }: { url: string | null; onExpired: () => void }) {
+  const candidatesLink = (
+    <a className="clip-note__link" href="#/candidates">
+      후보 화면에서 보기
+    </a>
+  );
+  if (!url) {
+    return (
+      <p className="clip-note">
+        사진이 아직 도착하지 않았습니다. 이 이벤트는 영상 대신 사진만 저장됩니다. {candidatesLink}
+        <span className="clip-note__hint">이미 이름을 붙인 사람은 ‘등록된 사람’ 화면에 있습니다.</span>
+      </p>
+    );
+  }
   return (
-    <p className="clip-note">
-      이 이벤트는 영상 대신 사진만 저장됩니다.{' '}
-      <a className="clip-note__link" href="#/candidates">
-        후보 화면에서 보기
-      </a>
-      <span className="clip-note__hint">이미 이름을 붙인 사람은 ‘등록된 사람’ 화면에 있습니다.</span>
-    </p>
+    <div className="ev-photo">
+      <SignedImage url={url} alt="감지된 사람 사진" className="ev-photo__img" onExpired={onExpired} />
+      <p className="ev-photo__note muted">
+        영상 없이 사진만 저장되는 이벤트입니다. 이름을 붙이려면 {candidatesLink}
+      </p>
+    </div>
   );
 }
 

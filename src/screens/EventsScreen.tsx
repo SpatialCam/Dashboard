@@ -105,7 +105,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     };
   }, [refresh]);
 
-  // 새 이벤트·클립 도착·사람 이름 변경(personName) → 재조회. 연결될 때마다, 그리고 서명 링크 만료 전 주기적으로.
+  // 새 이벤트·클립/사진 도착(event.updated)·사람 이름 변경(personName) → 재조회. 연결될 때마다, 그리고 서명 링크 만료 전 주기적으로.
   useStreamRefresh(['event.created', 'event.updated', 'profile.changed'], () => void refresh(), {
     intervalMs: SIGNED_URL_REFRESH_MS,
   });

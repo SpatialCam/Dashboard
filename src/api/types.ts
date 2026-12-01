@@ -31,6 +31,11 @@ export interface Suggestion {
   /** 엣지가 로컬 id 로 보냈으면 그 id (풀렸든 아니든). 서버 프로필 id 로 직접 보냈으면 null */
   localId: string | null;
   score: number;
+  /**
+   * 그 로컬 id 가 가리키는 감지 행(후보 eventId) — 서버 as-of 규칙(이름을 푸는 것과 같은 행). 서버 6-3 부터.
+   * null = 대상 없음(직접 id·행 없음·자기 자신). undefined = 이 필드를 모르는 구 서버 → 화면이 같은 규칙으로 고른다.
+   */
+  targetEventId?: string | null;
 }
 
 /** GET /api/unknowns — UnknownController.UnknownView. snapshotUrl 은 10분짜리 서명 링크(아직 없으면 null). */
@@ -70,11 +75,15 @@ export interface FeedEvent {
   cameraId: string;
   type: string;
   typeCode: number;
+  /** 주체의 COCO id (0 사람, 15 고양이, 16 개 …). 서버 6-3 부터 항상 온다 */
+  classId: number;
   occurredAt: string;
   description: string | null;
   localId: string | null;
   personName: string | null;
   clip: Clip | null;
+  /** UNKNOWN_DETECTED 의 사람 사진(10분 서명 링크). 업로드 전·없음·다른 종류면 null */
+  snapshotUrl: string | null;
   unread: boolean;
   /** 장면에 함께 있던 대상 (주체 제외, 서버 순서). 없으면 빈 배열 */
   companions: Companion[];

@@ -4,6 +4,7 @@ import { PasswordRules } from '../../components/PasswordRules';
 import { FormMessage } from '../../components/ui';
 import { checkPassword } from '../../lib/accountRules';
 import { errorMessage, MESSAGES } from '../../lib/errors';
+import { useSingleFlight } from '../../lib/useSingleFlight';
 import { AuthLayout } from './AuthLayout';
 
 interface Props {
@@ -50,26 +51,28 @@ function VerifyStep({
   const [cameraId, setCameraId] = useState('');
   const [deviceSecret, setDeviceSecret] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 두 번 나가면 기기 비밀번호 대조가 두 번 기록되고 재설정 토큰이 둘 생긴다 (useSingleFlight)
+  const { busy, run, locked } = useSingleFlight();
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked()) return;
     if (!cameraId.trim() || !deviceSecret.trim()) {
       setError('카메라 ID와 기기 비밀번호를 입력해 주세요.');
       return;
     }
-    setBusy(true);
     setError(null);
+    const id = cameraId.trim();
     const secret = deviceSecret.trim();
     setDeviceSecret('');
-    try {
-      const r = await authApi.recovery(cameraId.trim(), secret);
-      onVerified({ username: r.username, resetToken: r.resetToken, expiresAt: Date.now() + r.expiresIn * 1000 });
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    void run(async () => {
+      try {
+        const r = await authApi.recovery(id, secret);
+        onVerified({ username: r.username, resetToken: r.resetToken, expiresAt: Date.now() + r.expiresIn * 1000 });
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    });
   }
 
   return (
@@ -113,7 +116,7 @@ function VerifyStep({
           />
         </label>
         {error ? <FormMessage tone="error">{error}</FormMessage> : null}
-        <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+        <button type="submit" className="btn btn--primary btn--block" disabled={busy} aria-busy={busy || undefined}>
           {busy ? '확인 중…' : '확인'}
         </button>
       </form>
@@ -144,30 +147,31 @@ function NewPasswordStep({
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 두 번째 요청은 1회용 토큰이 이미 쓰여 400 "토큰 무효" — 바뀌었는데 실패로 보인다 (useSingleFlight)
+  const { busy, run, locked } = useSingleFlight();
   const remaining = useRemainingSeconds(ticket.expiresAt);
   const expired = remaining <= 0;
 
   const passwordOk = checkPassword(password, ticket.username).ok;
   const confirmOk = confirm.length > 0 && confirm === password;
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || expired) return;
+    if (locked() || expired) return;
     if (!passwordOk) return setError('비밀번호 규칙을 확인해 주세요.');
     if (!confirmOk) return setError('비밀번호 확인이 일치하지 않습니다.');
-    setBusy(true);
     setError(null);
     const pw = password;
     setPassword('');
     setConfirm('');
-    try {
-      await authApi.passwordReset(ticket.resetToken, pw);
-      onDone();
-    } catch (err) {
-      setError(errorMessage(err) || MESSAGES.generic);
-      setBusy(false);
-    }
+    void run(async () => {
+      try {
+        await authApi.passwordReset(ticket.resetToken, pw);
+        onDone();
+      } catch (err) {
+        setError(errorMessage(err) || MESSAGES.generic);
+      }
+    });
   }
 
   const minutes = Math.floor(remaining / 60);
@@ -234,7 +238,7 @@ function NewPasswordStep({
           </label>
           <p className="field__hint">변경하면 모든 기기에서 로그아웃됩니다.</p>
           {error ? <FormMessage tone="error">{error}</FormMessage> : null}
-          <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+          <button type="submit" className="btn btn--primary btn--block" disabled={busy} aria-busy={busy || undefined}>
             {busy ? '변경 중…' : '비밀번호 변경'}
           </button>
         </form>

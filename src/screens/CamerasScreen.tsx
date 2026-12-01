@@ -3,6 +3,7 @@ import { cameraApi } from '../api/endpoints';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
 import { formatDateTime } from '../lib/format';
 import { errorMessage, isStatus } from '../lib/errors';
+import { useSingleFlight } from '../lib/useSingleFlight';
 import type { CamerasState } from './Shell';
 
 const CAMERA_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -59,11 +60,12 @@ function ClaimForm({ onClaimed }: { onClaimed: () => Promise<void> }) {
   const [cameraId, setCameraId] = useState('');
   const [deviceSecret, setDeviceSecret] = useState('');
   const [message, setMessage] = useState<{ tone: 'error' | 'success'; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 결과는 멱등(두 번째는 200 "이미 내 계정")이지만 기기 비밀번호 대조가 두 번 기록된다 (useSingleFlight)
+  const { busy, run, locked } = useSingleFlight();
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked()) return;
     const id = cameraId.trim();
     const secret = deviceSecret.trim();
     if (!id || !secret) {
@@ -74,29 +76,28 @@ function ClaimForm({ onClaimed }: { onClaimed: () => Promise<void> }) {
       setMessage({ tone: 'error', text: '카메라 ID 형식이 올바르지 않습니다 (영문·숫자·. _ : - 1~64자).' });
       return;
     }
-    setBusy(true);
     setMessage(null);
     // 기기 비밀번호는 요청에만 쓰고 상태에서 바로 지운다 (보안 6.1)
     setDeviceSecret('');
-    try {
-      const { camera, newlyClaimed } = await cameraApi.claim(id, secret);
-      setCameraId('');
-      setMessage({
-        tone: 'success',
-        text: newlyClaimed ? `카메라 ${camera.cameraId} 를 등록했습니다.` : `카메라 ${camera.cameraId} 는 이미 내 계정에 등록되어 있습니다.`,
-      });
-      await onClaimed();
-    } catch (err) {
-      setMessage({
-        tone: 'error',
-        // 서버는 이유(없는 ID / 틀린 비밀번호 / 다른 계정에 등록됨)를 구분해 주지 않는다
-        text: isStatus(err, 400)
-          ? '카메라 ID 또는 기기 비밀번호가 올바르지 않거나, 이미 다른 계정에 등록된 카메라입니다.'
-          : errorMessage(err),
-      });
-    } finally {
-      setBusy(false);
-    }
+    void run(async () => {
+      try {
+        const { camera, newlyClaimed } = await cameraApi.claim(id, secret);
+        setCameraId('');
+        setMessage({
+          tone: 'success',
+          text: newlyClaimed ? `카메라 ${camera.cameraId} 를 등록했습니다.` : `카메라 ${camera.cameraId} 는 이미 내 계정에 등록되어 있습니다.`,
+        });
+        await onClaimed();
+      } catch (err) {
+        setMessage({
+          tone: 'error',
+          // 서버는 이유(없는 ID / 틀린 비밀번호 / 다른 계정에 등록됨)를 구분해 주지 않는다
+          text: isStatus(err, 400)
+            ? '카메라 ID 또는 기기 비밀번호가 올바르지 않거나, 이미 다른 계정에 등록된 카메라입니다.'
+            : errorMessage(err),
+        });
+      }
+    });
   }
 
   return (
@@ -136,7 +137,7 @@ function ClaimForm({ onClaimed }: { onClaimed: () => Promise<void> }) {
           />
         </label>
         {message ? <FormMessage tone={message.tone}>{message.text}</FormMessage> : null}
-        <button type="submit" className="btn btn--primary" disabled={busy}>
+        <button type="submit" className="btn btn--primary" disabled={busy} aria-busy={busy || undefined}>
           {busy ? '등록 중…' : '등록'}
         </button>
       </form>

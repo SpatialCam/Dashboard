@@ -8,6 +8,7 @@ import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
 import { pickSimilar, shortLocalId } from '../lib/candidates';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
+import { useSingleFlight } from '../lib/useSingleFlight';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import {
   MAX_NAME_LENGTH,
@@ -257,7 +258,8 @@ function CandidateCard({
   onAttach,
   onExpired,
 }: CardProps) {
-  const [attaching, setAttaching] = useState(false);
+  // 중복 제출 방지: 두 번째 요청은 409 → "다른 곳에서 먼저 처리되었습니다" 가 보인다 (useSingleFlight, 카드마다 따로)
+  const { busy: attaching, run } = useSingleFlight();
   const checkboxId = `cand-${u.eventId}`;
 
   return (
@@ -285,14 +287,8 @@ function CandidateCard({
                 type="button"
                 className="btn btn--secondary btn--small btn--block"
                 disabled={attaching}
-                onClick={async () => {
-                  setAttaching(true);
-                  try {
-                    await onAttach(s.profileId, s.name ?? '');
-                  } finally {
-                    setAttaching(false);
-                  }
-                }}
+                aria-busy={attaching || undefined}
+                onClick={() => void run(() => onAttach(s.profileId, s.name ?? ''))}
               >
                 {attaching ? '붙이는 중…' : `‘${s.name}’에 붙이기`}
               </button>
@@ -327,27 +323,29 @@ interface FormDialogProps {
 function RegisterDialog({ ids, onClose, onDone, onStale }: FormDialogProps) {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 서버가 후보를 잠가 프로필은 하나만 생기지만, 두 번째는 409 라 성공했는데 "먼저 처리됨" 이 보인다
+  const { busy, run, locked } = useSingleFlight();
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked()) return;
     const problem = nameProblem(name);
     if (problem) {
       setError(problem);
       return;
     }
-    setBusy(true);
     setError(null);
-    try {
-      const profile = await profileApi.register(name.trim(), ids);
-      onDone(profile.name);
-    } catch (err) {
-      const failure = mutationFailure(err);
-      if (failure.kind === 'form') setError(failure.message);
-      else if (failure.kind === 'stale') onStale(failure.message);
-      setBusy(false);
-    }
+    const trimmed = name.trim();
+    void run(async () => {
+      try {
+        const profile = await profileApi.register(trimmed, ids);
+        onDone(profile.name);
+      } catch (err) {
+        const failure = mutationFailure(err);
+        if (failure.kind === 'form') setError(failure.message);
+        else if (failure.kind === 'stale') onStale(failure.message);
+      }
+    });
   }
 
   return (
@@ -375,7 +373,7 @@ function RegisterDialog({ ids, onClose, onDone, onStale }: FormDialogProps) {
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
             취소
           </button>
-          <button type="submit" className="btn btn--primary" disabled={busy}>
+          <button type="submit" className="btn btn--primary" disabled={busy} aria-busy={busy || undefined}>
             {busy ? '등록 중…' : '등록'}
           </button>
         </div>
@@ -387,26 +385,28 @@ function RegisterDialog({ ids, onClose, onDone, onStale }: FormDialogProps) {
 function AttachDialog({ ids, targets, onClose, onDone, onStale }: FormDialogProps & { targets: Profile[] }) {
   const [profileId, setProfileId] = useState<string | null>(targets.length === 1 ? (targets[0]?.profileId ?? null) : null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 두 번째는 409 → 성공했는데 "먼저 처리됨" 이 보인다 (useSingleFlight)
+  const { busy, run, locked } = useSingleFlight();
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked()) return;
     if (!profileId) {
       setError('붙일 사람을 선택해 주세요.');
       return;
     }
-    setBusy(true);
     setError(null);
-    try {
-      const profile = await profileApi.attach(profileId, ids);
-      onDone(profile.name);
-    } catch (err) {
-      const failure = mutationFailure(err);
-      if (failure.kind === 'form') setError(failure.message);
-      else if (failure.kind === 'stale') onStale(failure.message);
-      setBusy(false);
-    }
+    const target = profileId;
+    void run(async () => {
+      try {
+        const profile = await profileApi.attach(target, ids);
+        onDone(profile.name);
+      } catch (err) {
+        const failure = mutationFailure(err);
+        if (failure.kind === 'form') setError(failure.message);
+        else if (failure.kind === 'stale') onStale(failure.message);
+      }
+    });
   }
 
   return (
@@ -434,7 +434,7 @@ function AttachDialog({ ids, targets, onClose, onDone, onStale }: FormDialogProp
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
             취소
           </button>
-          <button type="submit" className="btn btn--primary" disabled={busy}>
+          <button type="submit" className="btn btn--primary" disabled={busy} aria-busy={busy || undefined}>
             {busy ? '붙이는 중…' : '붙이기'}
           </button>
         </div>

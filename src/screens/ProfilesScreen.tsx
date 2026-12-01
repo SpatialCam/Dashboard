@@ -7,6 +7,7 @@ import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
+import { useSingleFlight } from '../lib/useSingleFlight';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import {
   MAX_NAME_LENGTH,
@@ -137,31 +138,33 @@ interface DialogProps {
 function RenameDialog({ profile, onClose, onDone, onStale }: DialogProps & { onDone: (name: string) => void }) {
   const [name, setName] = useState(profile.name);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 결과는 멱등이지만 version 이 한 번 더 올라 엣지 동기화가 한 번 더 일어난다 (useSingleFlight)
+  const { busy, run, locked } = useSingleFlight();
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked()) return;
     const problem = nameProblem(name);
     if (problem) {
       setError(problem);
       return;
     }
-    if (name.trim() === profile.name) {
+    const trimmed = name.trim();
+    if (trimmed === profile.name) {
       onClose();
       return;
     }
-    setBusy(true);
     setError(null);
-    try {
-      const updated = await profileApi.rename(profile.profileId, name.trim());
-      onDone(updated.name);
-    } catch (err) {
-      const failure = mutationFailure(err);
-      if (failure.kind === 'form') setError(failure.message);
-      else if (failure.kind === 'stale') onStale(failure.message);
-      setBusy(false);
-    }
+    void run(async () => {
+      try {
+        const updated = await profileApi.rename(profile.profileId, trimmed);
+        onDone(updated.name);
+      } catch (err) {
+        const failure = mutationFailure(err);
+        if (failure.kind === 'form') setError(failure.message);
+        else if (failure.kind === 'stale') onStale(failure.message);
+      }
+    });
   }
 
   return (
@@ -188,7 +191,7 @@ function RenameDialog({ profile, onClose, onDone, onStale }: DialogProps & { onD
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy}>
             취소
           </button>
-          <button type="submit" className="btn btn--primary" disabled={busy}>
+          <button type="submit" className="btn btn--primary" disabled={busy} aria-busy={busy || undefined}>
             {busy ? '저장 중…' : '저장'}
           </button>
         </div>
@@ -200,21 +203,21 @@ function RenameDialog({ profile, onClose, onDone, onStale }: DialogProps & { onD
 /** 삭제는 되돌릴 수 없고 엣지 카메라에서도 지워진다 → 반드시 확인 단계 (HANDOFF 5.6). */
 function DeleteDialog({ profile, onClose, onDone, onStale }: DialogProps & { onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 두 번째는 404 → 내가 지웠는데 "이미 삭제되었거나 접근할 수 없습니다" 가 보인다 (useSingleFlight)
+  const { busy, run } = useSingleFlight();
 
-  async function confirm() {
-    if (busy) return;
-    setBusy(true);
+  function confirm() {
     setError(null);
-    try {
-      await profileApi.remove(profile.profileId);
-      onDone();
-    } catch (err) {
-      const failure = mutationFailure(err);
-      if (failure.kind === 'form') setError(failure.message);
-      else if (failure.kind === 'stale') onStale(failure.message);
-      setBusy(false);
-    }
+    void run(async () => {
+      try {
+        await profileApi.remove(profile.profileId);
+        onDone();
+      } catch (err) {
+        const failure = mutationFailure(err);
+        if (failure.kind === 'form') setError(failure.message);
+        else if (failure.kind === 'stale') onStale(failure.message);
+      }
+    });
   }
 
   return (
@@ -228,7 +231,7 @@ function DeleteDialog({ profile, onClose, onDone, onStale }: DialogProps & { onD
         <button type="button" className="btn btn--ghost" onClick={onClose} disabled={busy} autoFocus>
           취소
         </button>
-        <button type="button" className="btn btn--danger" onClick={confirm} disabled={busy}>
+        <button type="button" className="btn btn--danger" onClick={confirm} disabled={busy} aria-busy={busy || undefined}>
           {busy ? '삭제 중…' : '삭제'}
         </button>
       </div>

@@ -4,6 +4,7 @@ import { PasswordRules } from '../../components/PasswordRules';
 import { FormMessage } from '../../components/ui';
 import { checkPassword, USERNAME_PATTERN } from '../../lib/accountRules';
 import { errorMessage } from '../../lib/errors';
+import { useSingleFlight } from '../../lib/useSingleFlight';
 import { AuthLayout } from './AuthLayout';
 
 interface Props {
@@ -17,41 +18,42 @@ export function SignupScreen({ onLoggedIn, onNavigate }: Props) {
   const [confirm, setConfirm] = useState('');
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 두 번째 요청은 409 "이미 있는 아이디" 라 가입됐는데 오류가 보인다 (useSingleFlight)
+  const { busy, run, locked } = useSingleFlight();
 
   const usernameOk = USERNAME_PATTERN.test(username);
   const passwordOk = checkPassword(password, username).ok;
   const confirmOk = confirm.length > 0 && confirm === password;
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked()) return;
     if (!usernameOk) return setError('아이디는 영문·숫자·_·- 로 3~32자여야 합니다.');
     if (!passwordOk) return setError('비밀번호 규칙을 확인해 주세요.');
     if (!confirmOk) return setError('비밀번호 확인이 일치하지 않습니다.');
     if (!consent) return setError('개인정보 처리에 동의해야 가입할 수 있습니다.');
 
-    setBusy(true);
     setError(null);
+    const name = username;
     const pw = password;
     // 비밀번호는 요청에만 쓰고 상태에서 바로 지운다 (보안 6.1)
     setPassword('');
     setConfirm('');
-    try {
-      await authApi.signup(username, pw);
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-      return;
-    }
-    try {
-      // 가입은 쿠키를 주지 않는다 → 같은 값으로 바로 로그인
-      await authApi.login(username, pw);
-      await onLoggedIn();
-    } catch (err) {
-      setBusy(false);
-      setError(`가입은 완료되었습니다. 로그인 화면에서 다시 로그인해 주세요. (${errorMessage(err)})`);
-    }
+    void run(async () => {
+      try {
+        await authApi.signup(name, pw);
+      } catch (err) {
+        setError(errorMessage(err));
+        return;
+      }
+      try {
+        // 가입은 쿠키를 주지 않는다 → 같은 값으로 바로 로그인
+        await authApi.login(name, pw);
+        await onLoggedIn();
+      } catch (err) {
+        setError(`가입은 완료되었습니다. 로그인 화면에서 다시 로그인해 주세요. (${errorMessage(err)})`);
+      }
+    });
   }
 
   return (
@@ -129,7 +131,7 @@ export function SignupScreen({ onLoggedIn, onNavigate }: Props) {
         </label>
 
         {error ? <FormMessage tone="error">{error}</FormMessage> : null}
-        <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+        <button type="submit" className="btn btn--primary btn--block" disabled={busy} aria-busy={busy || undefined}>
           {busy ? '가입 중…' : '가입하기'}
         </button>
       </form>

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { authApi } from '../../api/endpoints';
 import { FormMessage } from '../../components/ui';
 import { errorMessage, isStatus } from '../../lib/errors';
+import { useSingleFlight } from '../../lib/useSingleFlight';
 import { AuthLayout } from './AuthLayout';
 
 interface Props {
@@ -15,28 +16,30 @@ export function LoginScreen({ onLoggedIn, notice, onNavigate }: Props) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // 중복 제출 방지: 두 번 나가면 로그인 시도가 두 번 기록된다 (useSingleFlight)
+  const { busy, run, locked } = useSingleFlight();
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked()) return;
     if (!username.trim() || !password) {
       setError('아이디와 비밀번호를 입력해 주세요.');
       return;
     }
-    setBusy(true);
     setError(null);
+    const name = username.trim();
     const pw = password;
     // 비밀번호는 요청에만 쓰고 상태에서 바로 지운다 (보안 6.1)
     setPassword('');
-    try {
-      await authApi.login(username.trim(), pw);
-      await onLoggedIn();
-    } catch (err) {
-      // 아이디/비밀번호 중 무엇이 틀렸는지 구분하지 않는다
-      setError(isStatus(err, 401) ? '아이디 또는 비밀번호가 올바르지 않습니다.' : errorMessage(err));
-      setBusy(false);
-    }
+    void run(async () => {
+      try {
+        await authApi.login(name, pw);
+        await onLoggedIn();
+      } catch (err) {
+        // 아이디/비밀번호 중 무엇이 틀렸는지 구분하지 않는다
+        setError(isStatus(err, 401) ? '아이디 또는 비밀번호가 올바르지 않습니다.' : errorMessage(err));
+      }
+    });
   }
 
   return (
@@ -85,7 +88,7 @@ export function LoginScreen({ onLoggedIn, notice, onNavigate }: Props) {
           />
         </label>
         {error ? <FormMessage tone="error">{error}</FormMessage> : null}
-        <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
+        <button type="submit" className="btn btn--primary btn--block" disabled={busy} aria-busy={busy || undefined}>
           {busy ? '로그인 중…' : '로그인'}
         </button>
       </form>

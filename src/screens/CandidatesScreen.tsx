@@ -5,6 +5,7 @@ import { Dialog } from '../components/Dialog';
 import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
+import { pickSimilar } from '../lib/candidates';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
 import { useStreamRefresh } from '../realtime/StreamContext';
@@ -133,7 +134,6 @@ function Candidates() {
     );
   } else {
     const data = unknowns.state.data;
-    const byLocalId = new Map(data.map((u) => [`${u.cameraId}\u0000${u.localId}`, u]));
     body = (
       <>
         <RefreshError message={unknowns.state.refreshError} onRetry={() => void unknowns.reload()} />
@@ -149,8 +149,9 @@ function Candidates() {
                 : s.localId
                   ? { profileId: s.profileId, name: null }
                   : null;
-            const similar =
-              s && !s.name && s.localId ? byLocalId.get(`${u.cameraId}\u0000${s.localId}`) : undefined;
+            // 엣지가 재시작하면 같은 localId 가 다른 사람에게 다시 붙는다 → localId 만으로 찾지 않고 서버의 as-of
+            // 규칙으로 그 제안이 가리킨 행을 고른다. 정할 수 없으면 버튼을 숨긴다 (lib/candidates.ts)
+            const similar = pickSimilar(u, data) ?? undefined;
             return (
               <CandidateCard
                 key={u.eventId}
@@ -158,7 +159,7 @@ function Candidates() {
                 suggestion={suggestion}
                 selected={selected.includes(u.eventId)}
                 blocked={selectedCamera !== null && u.cameraId !== selectedCamera}
-                similar={similar && similar.eventId !== u.eventId ? similar : undefined}
+                similar={similar}
                 onToggle={() => toggle(u)}
                 onSelectWithSimilar={(s) => selectWithSimilar(u, s)}
                 onAttach={(profileId, name) => attachOne(u, profileId, name)}

@@ -1,0 +1,59 @@
+import type { Unknown } from '../api/types';
+
+/*
+ * 후보 화면의 "비슷한 후보 함께 선택" 대상 고르기.
+ *
+ * 엣지는 재시작하면 로컬 id(unknown-0 …)를 처음부터 다시 붙인다 → 같은 카메라에 같은 localId 의 서로 다른 사람이
+ * 여러 명 있을 수 있다. 그래서 localId 만으로 찾으면 엉뚱한 사람이 고를 수 있다.
+ *
+ * 서버의 제안 풀이 규칙(LocalIdResolution, 후보 제안 기준 = 그 후보의 감지 시각)을 그대로 따른다:
+ *   같은 cameraId·localId 중 detectedAt ≤ 후보의 detectedAt + 5 s 인 최신 행 (detectedAt desc, 같으면 eventId desc).
+ * 엣지는 그 시점 자기 갤러리에 있는 id 만 제안하므로, 대상은 같은 실행에서 이 후보보다 먼저(또는 같은 프레임에) 생긴 행이다.
+ *
+ * 목록(미할당 후보의 최신 N개) 밖의 행 때문에 틀리지 않는다: 목록 안에서 고른 행보다 더 최근인 미할당 행은 반드시 목록
+ * 안에 있다. 그 최신 행이 이미 이름이 붙은 행이면 서버가 suggestion.name 을 채워 주므로 이 함수까지 오지 않는다.
+ * 남는 한계: 대상 행이 삭제된 사람에 묶여 있으면 서버는 풀지 않고 localId 만 주는데, 이 함수는 그보다 오래된 다른 행을 고를
+ * 수 있다(프론트에서는 구분 불가). → 서버 6-3 의 suggestion.targetEventId 가 오면 그것을 우선하고 이 함수는 fallback.
+ */
+
+/** 서버 LocalIdResolution.AS_OF_TOLERANCE_SECONDS 와 같은 값. */
+export const AS_OF_TOLERANCE_MS = 5_000;
+
+/** ISO-8601 시각 → [epoch ms, ms 아래 자릿수(나노초, 0~999999)]. 서버 시각은 마이크로초까지 올 수 있다. */
+function instant(iso: string): [number, number] | null {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return null;
+  const frac = /\.(\d+)/.exec(iso)?.[1] ?? '';
+  const sub = Number((frac.slice(3, 9) + '000000').slice(0, 6));
+  return [ms, sub];
+}
+
+function compareInstant(a: [number, number], b: [number, number]): number {
+  return a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1];
+}
+
+/**
+ * u 의 제안("다른 후보와 비슷함")이 가리키는 후보. 이름 있는 제안·제안 없음·대상을 정할 수 없으면 null.
+ * 규칙상 대상이 u 자신이면 더 오래된 행으로 내려가지 않고 null (서버도 그 행을 가리킨다).
+ */
+export function pickSimilar(u: Unknown, list: readonly Unknown[]): Unknown | null {
+  const s = u.suggestion;
+  if (!s || s.name || !s.localId) return null;
+  const base = instant(u.detectedAt);
+  if (!base) return null;
+  const limit: [number, number] = [base[0] + AS_OF_TOLERANCE_MS, base[1]];
+
+  let best: Unknown | null = null;
+  let bestAt: [number, number] | null = null;
+  for (const c of list) {
+    if (c.cameraId !== u.cameraId || c.localId !== s.localId) continue;
+    const at = instant(c.detectedAt);
+    if (!at || compareInstant(at, limit) > 0) continue;
+    const order = bestAt ? compareInstant(at, bestAt) : 1;
+    if (!best || order > 0 || (order === 0 && c.eventId > best.eventId)) {
+      best = c;
+      bestAt = at;
+    }
+  }
+  return best && best.eventId !== u.eventId ? best : null;
+}

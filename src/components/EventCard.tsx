@@ -1,12 +1,13 @@
 import { useRef } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
-import { CLASS_PERSON, isPhotoOnly, nonPersonKind, subjectLabel } from '../lib/eventKinds';
+import { companionsLine, isPhotoOnly, subjectLabel } from '../lib/eventKinds';
 import { SignedImage } from './SignedImage';
 import { formatDateTime } from '../lib/format';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
 /*
- * 이벤트 카드 1장 (피드·검색 공용): 종류 아이콘·문구, 시각·주체(사람 이름·동물 종류)·카메라, "함께: …", 설명,
+ * 이벤트 카드 1장 (피드·검색 공용): 종류 아이콘·문구, 시각·주체(사람 이름·동물 종류)·카메라, "함께: …"(설명 문장이
+ * 동반 대상을 담으면 생략), 설명,
  * 펼치면 클립(감지 시점부터 재생) — 처음 보는 사람은 클립 대신 사진.
  * 서버 데이터는 텍스트로만 렌더하고, 영상·포스터·사진 주소는 useSignedSrc(http·https 만, 만료 시 onExpired 1회)를 거친다.
  */
@@ -39,34 +40,6 @@ function typeInfo(e: FeedEvent): TypeInfo {
   }
 }
 
-/**
- * "함께: 엄마, 미등록 사람 2명, 강아지" — 등록된 사람은 이름을 하나씩, 이름 모르는 사람은 엣지가 로컬 id 를 붙였든
- * (unknown-N) 못 붙였든(미해석) 사용자에게는 같은 "미등록 사람" 이라 한 묶음으로 센다. 동물은 종류별로 센다.
- * 각 묶음은 처음 나온 자리에 둬서 서버 순서(등록 → 미등록 → 미해석 → 동물)를 유지한다.
- */
-function companionsLabel(e: FeedEvent): string | null {
-  const list = e.companions ?? [];
-  if (list.length === 0) return null;
-  const parts: { label: string; unit: string; count: number }[] = [];
-  const groups = new Map<string, (typeof parts)[number]>();
-  for (const c of list) {
-    if (c.personName) {
-      parts.push({ label: c.personName, unit: '', count: 1 });
-      continue;
-    }
-    const kind = c.classId === CLASS_PERSON ? { name: '미등록 사람', unit: '명' } : nonPersonKind(c.classId);
-    const group = groups.get(kind.name);
-    if (group) {
-      group.count++;
-    } else {
-      const part = { label: kind.name, unit: kind.unit, count: 1 };
-      groups.set(kind.name, part);
-      parts.push(part);
-    }
-  }
-  return parts.map((p) => (p.count > 1 ? `${p.label} ${p.count}${p.unit}` : p.label)).join(', ');
-}
-
 interface EventCardProps {
   event: FeedEvent;
   highlight: boolean;
@@ -93,7 +66,8 @@ export function EventCard({
   const info = typeInfo(e);
   const subject = subjectLabel(e);
   const photoOnly = !e.clip && isPhotoOnly(e.type);
-  const companions = companionsLabel(e);
+  // 서버 렌더러 문장이 동반 대상을 이미 담으면 "함께:" 줄은 숨긴다 (companionsLine, 사용자 결정 B)
+  const companions = companionsLine(e);
   const panelId = `ev-panel-${e.eventId}`;
   return (
     <li className={`ev ev--${info.tone}${highlight ? ' ev--unread' : ''}${open ? ' ev--open' : ''}`}>

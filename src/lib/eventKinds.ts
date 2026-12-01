@@ -44,3 +44,48 @@ export function subjectLabel(e: Pick<FeedEvent, 'classId' | 'personName' | 'loca
   if (e.localId) return '미등록 사람';
   return null;
 }
+
+/**
+ * "엄마, 미등록 사람 2명, 강아지" — 등록된 사람은 이름을 하나씩, 이름 모르는 사람은 엣지가 로컬 id 를 붙였든
+ * (unknown-N) 못 붙였든(미해석) 사용자에게는 같은 "미등록 사람" 이라 한 묶음으로 센다. 동물은 종류별로 센다.
+ * 각 묶음은 처음 나온 자리에 둬서 서버 순서(등록 → 미등록 → 미해석 → 동물)를 유지한다. 동반이 없으면 null.
+ */
+export function companionsLabel(e: Pick<FeedEvent, 'companions'>): string | null {
+  const list = e.companions ?? [];
+  if (list.length === 0) return null;
+  const parts: { label: string; unit: string; count: number }[] = [];
+  const groups = new Map<string, (typeof parts)[number]>();
+  for (const c of list) {
+    if (c.personName) {
+      parts.push({ label: c.personName, unit: '', count: 1 });
+      continue;
+    }
+    const kind = c.classId === CLASS_PERSON ? { name: '미등록 사람', unit: '명' } : nonPersonKind(c.classId);
+    const group = groups.get(kind.name);
+    if (group) {
+      group.count++;
+    } else {
+      const part = { label: kind.name, unit: kind.unit, count: 1 };
+      groups.set(kind.name, part);
+      parts.push(part);
+    }
+  }
+  return parts.map((p) => (p.count > 1 ? `${p.label} ${p.count}${p.unit}` : p.label)).join(', ');
+}
+
+/**
+ * description 이 서버 렌더러 문장인 종류 (서버 EventFeedService.RENDERED_TYPES, 6-3 E). 이 문장은 동반 대상을
+ * "… 함께 있었다." 로 이미 담는다. UNKNOWN_DETECTED 의 고정 문구("등록되지 않은 사람이 감지되었다.")는 동반을 담지 않는다.
+ */
+const RENDERED_DESCRIPTION_TYPES: ReadonlySet<string> = new Set(['LOITERING', 'FALL', 'TRANSIT']);
+
+/**
+ * 카드의 "함께: …" 줄 내용, 숨기면 null (사용자 결정 B, 2026-12-02).
+ * 렌더러 문장(위 종류 + 빈 문자열이 아닌 description)이 있으면 동반 대상이 문장과 겹치므로 숨긴다. description 이 null
+ * (그 밖의 종류·렌더 실패)이거나 UNKNOWN_DETECTED 고정 문구면 지금처럼 보여 준다. 고정 문구는 문구 비교가 아니라
+ * 종류로 가른다(서버 문구가 바뀌어도 동작이 같게). 머리줄의 주체 표기(subjectLabel)는 이 결정과 무관하게 그대로 둔다.
+ */
+export function companionsLine(e: Pick<FeedEvent, 'type' | 'description' | 'companions'>): string | null {
+  const rendered = RENDERED_DESCRIPTION_TYPES.has(e.type) && !!e.description && e.description.trim() !== '';
+  return rendered ? null : companionsLabel(e);
+}

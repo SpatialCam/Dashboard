@@ -1,4 +1,5 @@
 import { ApiError, NetworkError } from '../api/client';
+import { tooManyMessage } from './retryAfter';
 
 /**
  * 오류 → 화면 문구 (HANDOFF 6.7). 반환값은 항상 텍스트로만 렌더한다.
@@ -37,7 +38,6 @@ export const MESSAGES = {
   forbidden: '이 작업을 할 권한이 없습니다.',
   notFound: '이미 삭제되었거나 접근할 수 없습니다.',
   conflict: '다른 곳에서 먼저 처리되었습니다.',
-  tooMany: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
   generic: '일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
   badRequest: '입력한 값을 확인해 주세요.',
 } as const;
@@ -77,7 +77,8 @@ export function errorMessage(err: unknown): string {
     case 409:
       return MESSAGES.conflict;
     case 429:
-      return MESSAGES.tooMany;
+      // 시도 횟수 제한(login·recovery·카메라 등록): "N분 후에 다시 시도" — 자동 재시도는 하지 않는다 (retryAfter.ts)
+      return tooManyMessage(err.type, err.retryAfterSeconds);
     default:
       return MESSAGES.generic;
   }

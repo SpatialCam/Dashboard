@@ -8,6 +8,8 @@
  * - 오류는 ApiError(status, detail) / NetworkError 로 통일. 401 은 등록된 핸들러(로그인 화면 전환)를 부른다.
  */
 
+import { retryAfterSeconds } from '../lib/retryAfter';
+
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 /**
@@ -18,13 +20,16 @@ export class ApiError extends Error {
   readonly status: number;
   readonly detail: string | null;
   readonly type: string | null;
+  /** 429 일 때만: 다시 시도할 수 있기까지 남은 초 (본문 retryAfterSeconds → Retry-After 헤더). 모르면 null. 자동 재시도에 쓰지 않는다. */
+  readonly retryAfterSeconds: number | null;
 
-  constructor(status: number, detail: string | null, type: string | null = null) {
+  constructor(status: number, detail: string | null, type: string | null = null, retryAfterSeconds: number | null = null) {
     super(`HTTP ${status}`);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
     this.type = type;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -117,18 +122,30 @@ async function refreshCsrfToken(): Promise<void> {
   }
 }
 
-/** ProblemDetail 의 detail·type 만 문자열로 꺼낸다. 다른 필드·HTML 은 쓰지 않는다. */
-async function readProblem(res: Response): Promise<{ detail: string | null; type: string | null }> {
-  const none = { detail: null, type: null };
+interface Problem {
+  detail: string | null;
+  type: string | null;
+  /** 본문의 retryAfterSeconds (검사 전 원값 — retryAfterSeconds() 가 숫자만 받는다) */
+  retryAfter: unknown;
+}
+
+/** ProblemDetail 의 detail·type(문자열)·retryAfterSeconds 만 꺼낸다. 다른 필드·HTML 은 쓰지 않는다. */
+async function readProblem(res: Response): Promise<Problem> {
+  const none: Problem = { detail: null, type: null, retryAfter: null };
   const contentType = res.headers.get('Content-Type') ?? '';
   if (!contentType.includes('json')) return none;
   try {
     const body: unknown = await res.json();
     if (!body || typeof body !== 'object') return none;
-    const { detail, type } = body as { detail?: unknown; type?: unknown };
+    const { detail, type, retryAfterSeconds: retryAfter } = body as {
+      detail?: unknown;
+      type?: unknown;
+      retryAfterSeconds?: unknown;
+    };
     return {
       detail: typeof detail === 'string' ? detail : null,
       type: typeof type === 'string' ? type : null,
+      retryAfter,
     };
   } catch {
     // 본문이 JSON 이 아님
@@ -149,9 +166,11 @@ export async function requestWithStatus<T>(path: string, opts: RequestOptions = 
   }
 
   if (!res.ok) {
-    const { detail, type } = await readProblem(res);
+    const { detail, type, retryAfter } = await readProblem(res);
     if (res.status === 401 && opts.redirectOn401 !== false) unauthorizedHandler();
-    throw new ApiError(res.status, detail, type);
+    // 429: 남은 시간만 싣는다 — 다시 보내는 건 사용자가 정한다(자동 재시도 없음)
+    const wait = res.status === 429 ? retryAfterSeconds(retryAfter, res.headers.get('Retry-After')) : null;
+    throw new ApiError(res.status, detail, type, wait);
   }
 
   if (opts.discardBody || res.status === 204) {

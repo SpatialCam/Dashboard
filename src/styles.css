@@ -954,15 +954,6 @@ input {
   margin-top: 4px;
 }
 
-/* 버튼 3개(되돌리기 · 취소 · 저장): 좁은 화면에서는 줄을 넘기고, 되돌리기는 왼쪽에 떨어뜨린다 */
-.dialog__actions--split {
-  flex-wrap: wrap;
-}
-
-.dialog__actions-start {
-  margin-right: auto;
-}
-
 .choice-list {
   display: flex;
   flex-direction: column;

@@ -1,8 +1,15 @@
 // 이벤트 카드 "함께:" 줄 순수 함수 테스트. 실행: npm run test (node:test + Node 내장 TS type stripping, Node 22.18 이상)
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import type { Companion, FeedEvent } from '../src/api/types.ts';
-import { companionsLabel, companionsLine, isTaggable, tagUnchanged } from '../src/lib/eventKinds.ts';
+import type { Companion, FeedEvent, SearchItem } from '../src/api/types.ts';
+import {
+  companionsLabel,
+  companionsLine,
+  isTaggable,
+  removeEvent,
+  replaceEvent,
+  tagUnchanged,
+} from '../src/lib/eventKinds.ts';
 
 type LineInput = Pick<FeedEvent, 'type' | 'description' | 'companions'>;
 
@@ -77,5 +84,48 @@ describe('설명 고치기 (서버 6-3 D)', () => {
     assert.equal(tagUnchanged('', null), true);
     assert.equal(tagUnchanged('   ', null), true);
     assert.equal(tagUnchanged('엄마가 소파에 앉아 있었다.', null), false);
+  });
+});
+
+describe('설명 수정 응답으로 목록 갱신', () => {
+  function feedEvent(eventId: string, description: string | null): FeedEvent {
+    return {
+      eventId,
+      cameraId: 'cam-1',
+      type: 'FALL',
+      typeCode: 2,
+      classId: 0,
+      occurredAt: '2026-12-02T10:00:00+09:00',
+      description,
+      localId: null,
+      personName: null,
+      clip: null,
+      snapshotUrl: null,
+      unread: false,
+      companions: [],
+    };
+  }
+  function searchItem(eventId: string, description: string, score: number): SearchItem {
+    return { ...feedEvent(eventId, description), score, matchedBy: ['text'], episodeKey: `ep-${eventId}` };
+  }
+
+  test('검색 결과: 이벤트 필드만 덮고 score·matchedBy·episodeKey·순서는 그대로', () => {
+    const items = [searchItem('a', '옛 문장 A', 0.9), searchItem('b', '옛 문장 B', 0.8)];
+    const out = replaceEvent(items, feedEvent('b', '새 문장'));
+    assert.deepEqual(
+      out.map((x) => [x.eventId, x.description, x.score, x.matchedBy, x.episodeKey]),
+      [
+        ['a', '옛 문장 A', 0.9, ['text'], 'ep-a'],
+        ['b', '새 문장', 0.8, ['text'], 'ep-b'],
+      ],
+    );
+    assert.equal(out[0], items[0]); // 다른 항목은 같은 객체(다시 그리지 않게)
+  });
+
+  test('없는 id 면 그대로, 404 는 그 항목만 뺀다', () => {
+    const items = [feedEvent('a', 'A'), feedEvent('b', 'B')];
+    assert.deepEqual(replaceEvent(items, feedEvent('z', 'Z')), items);
+    assert.deepEqual(removeEvent(items, 'a').map((x) => x.eventId), ['b']);
+    assert.deepEqual(removeEvent(items, 'z').map((x) => x.eventId), ['a', 'b']);
   });
 });

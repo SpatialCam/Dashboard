@@ -107,10 +107,10 @@ export const eventApi = {
   seen: (eventIds: string[]) => request<void>('/api/events/seen', { method: 'POST', body: { eventIds } }),
 
   /**
-   * 설명 직접 수정 (서버 6-3 D) → 고친 이벤트(같은 모양, description 이 바로 새 문장). text = null 이면 자동 문장으로
-   * 되돌리기 — 본문에 키를 꼭 넣는다(키가 없으면 서버 400). 400 = 빈 문장·200자 초과·대상 아닌 종류, 404 = 남의 것·없음.
-   * 같은 문장·수정본 없는 되돌리기는 no-op 200(SSE 없음), 그 밖의 성공은 내 기기에도 event.updated 가 온다.
+   * 설명 직접 수정 (서버 6-3 D) → 고친 이벤트(같은 모양, description 이 바로 새 문장). 400 = 빈 문장·200자 초과·대상 아닌
+   * 종류, 404 = 남의 것·없음. 같은 문장은 no-op 200(SSE 없음), 그 밖의 성공은 내 기기에도 event.updated 가 온다.
+   * text 는 필수 문자열 — 되돌리기(null)는 없다(사용자 결정 12-02, 서버도 null 을 400 으로 바꾼다).
    */
-  setTag: (eventId: string, text: string | null) =>
+  setTag: (eventId: string, text: string) =>
     request<FeedEvent>(`/api/events/${encodeURIComponent(eventId)}/tag`, { method: 'PATCH', body: { text } }),
 };

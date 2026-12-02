@@ -1,9 +1,17 @@
 import type { ReactNode } from 'react';
 
-/** 폼 오류·안내. 내용은 항상 텍스트 노드로만 렌더된다. */
-export function FormMessage({ tone, children }: { tone: 'error' | 'success' | 'info'; children: ReactNode }) {
+/** 폼 오류·안내. 내용은 항상 텍스트 노드로만 렌더된다. id 는 입력란의 aria-describedby 로 잇고 싶을 때. */
+export function FormMessage({
+  tone,
+  id,
+  children,
+}: {
+  tone: 'error' | 'success' | 'info';
+  id?: string;
+  children: ReactNode;
+}) {
   return (
-    <p className={`form-message form-message--${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
+    <p id={id} className={`form-message form-message--${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
       {children}
     </p>
   );

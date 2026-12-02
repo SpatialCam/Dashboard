@@ -19,17 +19,27 @@ export function codePointLength(s: string): number {
   return [...s].length;
 }
 
+/**
+ * 서버가 세는 글자 수에 가깝게: NFC 정규화 → 앞뒤 공백 제거 → code point 수. 서버 TextNormalizer 도 NFC 뒤 센다 —
+ * 조합형(NFD) 한글을 붙여 넣으면 정규화 없이 세는 쪽만 글자 수가 2~3배가 된다("가" = ㄱ+ㅏ 2 code point).
+ * 보이지 않는 글자 제거·공백 통일까지는 하지 않는다(그만큼은 서버가 더 짧게 센다 → 화면이 막지 않은 것을 서버가 막는 일은 없다).
+ * 보내는 값은 정규화하지 않는다 — 정규화는 서버가 한다.
+ */
+export function textLength(text: string): number {
+  return codePointLength(text.normalize('NFC').trim());
+}
+
 export type TextProblem = 'empty' | 'tooLong';
 export type QueryProblem = TextProblem;
 
 /**
  * 1~max code point 문장의 보내기 전 검사 (검색어·직접 고친 설명). 빈 문장 = 공백만(NBSP·전각 공백 포함 — JS 의 \s).
- * 길이는 앞뒤 공백을 뺀 기준(보내기 전에 trim 하므로 199자 + 뒤 공백이 막히지 않게). 서버 정규화와 완전히 같지는 않으므로
- * 서버 400 도 화면이 따로 받는다.
+ * 길이는 textLength(NFC, 앞뒤 공백 제외 — 보내기 전에 trim 하므로 199자 + 뒤 공백이 막히지 않게). 서버 정규화와 완전히
+ * 같지는 않으므로 서버 400 도 화면이 따로 받는다.
  */
 export function textProblem(text: string, max: number): TextProblem | null {
   if (/^\s*$/u.test(text)) return 'empty';
-  if (codePointLength(text.trim()) > max) return 'tooLong';
+  if (textLength(text) > max) return 'tooLong';
   return null;
 }
 

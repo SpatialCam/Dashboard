@@ -8,6 +8,7 @@ import {
   josaEuro,
   periodLabel,
   queryProblem,
+  textLength,
   textProblem,
 } from '../src/lib/searchFormat.ts';
 
@@ -53,6 +54,15 @@ describe('textProblem (직접 고친 설명 — 상한 200 code point)', () => {
     assert.equal(textProblem(`  ${'가'.repeat(199)}   `, 200), null);
     assert.equal(textProblem(` ${'가'.repeat(200)}\n`, 200), null);
     assert.equal(textProblem(`${'가'.repeat(100)} ${'가'.repeat(100)}`, 200), 'tooLong');
+  });
+
+  test('NFC 로 센다 — 조합형(NFD) 한글 200자 붙여넣기도 200자 (검토 S2)', () => {
+    const nfd = '가'.repeat(200).normalize('NFD');
+    assert.equal(codePointLength(nfd), 400); // 정규화 없이 세면 "400/200"
+    assert.equal(textLength(nfd), 200);
+    assert.equal(textProblem(nfd, 200), null);
+    assert.equal(textProblem(`${nfd}가`, 200), 'tooLong');
+    assert.equal(queryProblem(nfd), null);
   });
 
   test('상한은 인자로 — queryProblem 은 같은 규칙에 검색 상한', () => {

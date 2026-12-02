@@ -4,6 +4,7 @@ import type { FeedEvent, SearchItem, SearchResult } from '../api/types';
 import { EventCard } from '../components/EventCard';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
+import { removeEvent, replaceEvent } from '../lib/eventKinds';
 import {
   errorMessage,
   isAbort,
@@ -13,11 +14,11 @@ import {
   PROBLEM_SEARCH_UNAVAILABLE,
 } from '../lib/errors';
 import {
-  codePointLength,
   describeInterpreted,
   MAX_QUERY_LENGTH,
   QUERY_COUNTER_FROM,
   queryProblem,
+  textLength,
 } from '../lib/searchFormat';
 import { NoCameras, PageHead, type ScreenProps } from './common';
 import { TagEditDialog } from './TagEditDialog';
@@ -136,16 +137,15 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
 
   function onTagDone(updated: FeedEvent, message: string) {
     setEditing(null);
-    // 응답은 EventView 라 검색 필드(score·matchedBy·episodeKey)가 없다 → 이벤트 필드만 덮고 검색 필드는 그대로 둔다
-    updateResultItems((items) => items.map((x) => (x.eventId === updated.eventId ? { ...x, ...updated } : x)));
+    // 응답은 EventView 라 검색 필드(score·matchedBy·episodeKey)가 없다 → replaceEvent 가 이벤트 필드만 덮는다
+    updateResultItems((items) => replaceEvent(items, updated));
     toast.push(message, 'success');
   }
 
   /** 404(그사이 지워짐·접근 불가): 닫고 그 항목을 결과에서 뺀다 — 자동으로 다시 검색하지 않는 규칙은 그대로. */
-  function onTagStale(message: string) {
-    const gone = editing?.eventId;
+  function onTagStale(eventId: string, message: string) {
     setEditing(null);
-    if (gone) updateResultItems((items) => items.filter((x) => x.eventId !== gone));
+    updateResultItems((items) => removeEvent(items, eventId));
     toast.push(message, 'error');
   }
 
@@ -154,8 +154,9 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
     void run(memory.draft);
   }
 
-  // 앞뒤 공백은 보내지 않으므로(run 의 trim) 글자 수도 trim 기준 — 199자 + 뒤 공백이 막히지 않게
-  const length = codePointLength(memory.draft.trim());
+  // 앞뒤 공백은 보내지 않으므로(run 의 trim) 글자 수도 trim 기준 — 199자 + 뒤 공백이 막히지 않게. NFC 로 센다(서버와 같이,
+  // queryProblem 과 같은 textLength — 조합형 한글 붙여넣기가 막히지 않게)
+  const length = textLength(memory.draft);
   const tooLong = length > MAX_QUERY_LENGTH;
   const outcome = memory.outcome;
 

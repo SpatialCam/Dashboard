@@ -98,6 +98,19 @@ export function tagUnchanged(draft: string, current: string | null): boolean {
 }
 
 /**
+ * 설명 수정 응답(EventView)으로 목록의 그 항목을 제자리 교체. 이벤트 필드만 덮어 검색 결과의 추가 필드(score·matchedBy·
+ * episodeKey)는 그대로 둔다. 순서는 바꾸지 않는다(검색 순위는 다음 검색에서). 없는 id 면 그대로.
+ */
+export function replaceEvent<T extends FeedEvent>(items: readonly T[], updated: FeedEvent): T[] {
+  return items.map((x) => (x.eventId === updated.eventId ? { ...x, ...updated } : x));
+}
+
+/** 404(지워짐·접근 불가) — 그 항목을 뺀다 (자동으로 다시 검색하지 않는 검색 결과용). */
+export function removeEvent<T extends FeedEvent>(items: readonly T[], eventId: string): T[] {
+  return items.filter((x) => x.eventId !== eventId);
+}
+
+/**
  * 카드의 "함께: …" 줄 내용, 숨기면 null (사용자 결정 B, 2026-12-02).
  * 렌더러 문장(위 종류 + 빈 문자열이 아닌 description)이 있으면 동반 대상이 문장과 겹치므로 숨긴다. description 이 null
  * (그 밖의 종류·렌더 실패)이거나 UNKNOWN_DETECTED 고정 문구면 지금처럼 보여 준다. 고정 문구는 문구 비교가 아니라

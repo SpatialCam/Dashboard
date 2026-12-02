@@ -5,6 +5,7 @@ import { EventCard } from '../components/EventCard';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
+import { replaceEvent } from '../lib/eventKinds';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
 import { TagEditDialog } from './TagEditDialog';
@@ -181,21 +182,20 @@ function Feed({ onSeen }: { onSeen: () => void }) {
   }, [sendSeen]);
 
   /**
-   * 설명 저장·되돌리기 성공: 응답으로 그 항목을 바로 바꾼다. 곧 오는 event.updated 가 재조회로 확정한다(순번상 그 재조회가
-   * 이보다 먼저 시작한 재조회를 대신하므로 옛 설명으로 돌아가지 않는다). no-op 200 은 신호가 없지만 바뀐 것도 없다.
+   * 설명 저장 성공: 응답으로 그 항목을 바로 바꾸고, PATCH 전에 시작된 재조회(8분 주기·profile.changed 등)는
+   * 순번을 올려 버린 뒤 새로 받는다 — SSE 가 재연결 중이면 event.updated 가 오지 않아, 늦게 온 옛 응답이 옛 문장으로
+   * 덮을 수 있기 때문이다(검토 S3). 버린 재조회에 들어 있던 다른 변경도 이 재조회가 받는다.
    */
   function onTagDone(updated: FeedEvent, message: string) {
     setEditing(null);
-    setFeed((prev) =>
-      prev.status === 'ready'
-        ? { ...prev, items: prev.items.map((x) => (x.eventId === updated.eventId ? updated : x)) }
-        : prev,
-    );
+    seq.current++;
+    setFeed((prev) => (prev.status === 'ready' ? { ...prev, items: replaceEvent(prev.items, updated) } : prev));
+    refreshSoon();
     toast.push(message, 'success');
   }
 
   /** 404(그사이 지워짐·접근 불가): 닫고 목록을 다시 받는다. */
-  function onTagStale(message: string) {
+  function onTagStale(_eventId: string, message: string) {
     setEditing(null);
     toast.push(message, 'error');
     void refresh();

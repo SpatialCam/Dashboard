@@ -74,7 +74,7 @@ Node.js 20.19 이상 (22 LTS 이상 권장).
 
 ```bash
 npm ci
-npm run dev        # Vite 개발 서버. /api 는 http://localhost:8080 (Server bootRun) 으로 프록시
+npm run dev        # Vite 개발 서버. /api 는 http://127.0.0.1:8080 (Server bootRun) 으로 프록시
 npm run check      # 금지 API 검사 + 타입 검사
 npm run build      # check 후 dist/ 생성 (커밋하지 않음, 소스맵 없음)
 npm run test       # 순수 함수 테스트 (node:test, 의존성 없음 — Node 22.18 이상 필요: TS type stripping)

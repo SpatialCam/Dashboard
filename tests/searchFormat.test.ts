@@ -8,6 +8,7 @@ import {
   josaEuro,
   periodLabel,
   queryProblem,
+  textProblem,
 } from '../src/lib/searchFormat.ts';
 
 /** 기준 시각: 2026-11-30 15:00 KST */
@@ -29,6 +30,34 @@ describe('queryProblem / codePointLength', () => {
     assert.equal(queryProblem(emoji.repeat(201)), 'tooLong');
     assert.equal(queryProblem('가'.repeat(200)), null);
     assert.equal(queryProblem('가'.repeat(201)), 'tooLong');
+  });
+});
+
+describe('textProblem (직접 고친 설명 — 상한 200 code point)', () => {
+  test('빈 문장: 빈칸·공백만', () => {
+    assert.equal(textProblem('', 200), 'empty');
+    assert.equal(textProblem(' 　\n\t', 200), 'empty');
+  });
+
+  test('경계: 200 통과, 201 초과', () => {
+    assert.equal(textProblem('가'.repeat(200), 200), null);
+    assert.equal(textProblem('가'.repeat(201), 200), 'tooLong');
+  });
+
+  test('이모지는 1자로 센다 (UTF-16 400 단위도 200자)', () => {
+    assert.equal(textProblem('😀'.repeat(200), 200), null);
+    assert.equal(textProblem('😀'.repeat(201), 200), 'tooLong');
+  });
+
+  test('앞뒤 공백은 세지 않는다 — 199자 + 공백은 통과, 가운데 공백은 센다', () => {
+    assert.equal(textProblem(`  ${'가'.repeat(199)}   `, 200), null);
+    assert.equal(textProblem(` ${'가'.repeat(200)}\n`, 200), null);
+    assert.equal(textProblem(`${'가'.repeat(100)} ${'가'.repeat(100)}`, 200), 'tooLong');
+  });
+
+  test('상한은 인자로 — queryProblem 은 같은 규칙에 검색 상한', () => {
+    assert.equal(textProblem('가나다', 2), 'tooLong');
+    assert.equal(queryProblem(`${'가'.repeat(200)} `), null);
   });
 });
 

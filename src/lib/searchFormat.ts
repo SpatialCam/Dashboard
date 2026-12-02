@@ -19,16 +19,23 @@ export function codePointLength(s: string): number {
   return [...s].length;
 }
 
-export type QueryProblem = 'empty' | 'tooLong';
+export type TextProblem = 'empty' | 'tooLong';
+export type QueryProblem = TextProblem;
 
 /**
- * 보내기 전 검사. 빈 질의 = 공백만(NBSP·전각 공백 포함 — JS 의 \s). 서버 정규화와 완전히 같지는 않으므로
+ * 1~max code point 문장의 보내기 전 검사 (검색어·직접 고친 설명). 빈 문장 = 공백만(NBSP·전각 공백 포함 — JS 의 \s).
+ * 길이는 앞뒤 공백을 뺀 기준(보내기 전에 trim 하므로 199자 + 뒤 공백이 막히지 않게). 서버 정규화와 완전히 같지는 않으므로
  * 서버 400 도 화면이 따로 받는다.
  */
-export function queryProblem(query: string): QueryProblem | null {
-  if (/^\s*$/u.test(query)) return 'empty';
-  if (codePointLength(query) > MAX_QUERY_LENGTH) return 'tooLong';
+export function textProblem(text: string, max: number): TextProblem | null {
+  if (/^\s*$/u.test(text)) return 'empty';
+  if (codePointLength(text.trim()) > max) return 'tooLong';
   return null;
+}
+
+/** 검색어 검사 (textProblem, 상한 MAX_QUERY_LENGTH). */
+export function queryProblem(query: string): QueryProblem | null {
+  return textProblem(query, MAX_QUERY_LENGTH);
 }
 
 const HOUR_MS = 60 * 60 * 1000;

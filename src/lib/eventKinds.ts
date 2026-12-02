@@ -74,18 +74,38 @@ export function companionsLabel(e: Pick<FeedEvent, 'companions'>): string | null
 }
 
 /**
- * description 이 서버 렌더러 문장인 종류 (서버 EventFeedService.RENDERED_TYPES, 6-3 E). 이 문장은 동반 대상을
- * "… 함께 있었다." 로 이미 담는다. UNKNOWN_DETECTED 의 고정 문구("등록되지 않은 사람이 감지되었다.")는 동반을 담지 않는다.
+ * description 이 서버 렌더러 문장인 종류 (서버 EventFeedService.RENDERED_TYPES, 6-3 E) = 설명을 직접 고칠 수 있는 종류
+ * (EventTagService.TAGGABLE, 6-3 D — 서버도 같은 집합). 이 문장은 동반 대상을 "… 함께 있었다." 로 이미 담는다.
+ * UNKNOWN_DETECTED 의 고정 문구("등록되지 않은 사람이 감지되었다.")는 동반을 담지 않고, 고칠 수도 없다(서버 400).
  */
-const RENDERED_DESCRIPTION_TYPES: ReadonlySet<string> = new Set(['LOITERING', 'FALL', 'TRANSIT']);
+const TAGGABLE_TYPES: ReadonlySet<string> = new Set(['LOITERING', 'FALL', 'TRANSIT']);
+
+/** 이 종류는 "설명 고치기" 를 보여 준다 (PATCH /api/events/{id}/tag 대상). */
+export function isTaggable(type: string): boolean {
+  return TAGGABLE_TYPES.has(type);
+}
+
+/** 직접 고친 설명의 서버 상한 (EventTagService.MAX_LENGTH: 정규화 뒤 1~200 code point). */
+export const MAX_TAG_LENGTH = 200;
+
+/**
+ * 고친 설명이 지금 설명과 같은가 (앞뒤 공백 제거 뒤 비교). 같으면 요청 없이 닫는다 — 수정본이 없는 이벤트에서 자동 문장을
+ * 그대로 저장하면 서버는 그 문장을 수정본으로 굳혀 이후 이름 변경·동반 대상이 자동으로 반영되지 않기 때문이다.
+ * 서버 정규화(NFC·공백 통일)와 완전히 같지는 않다 — 차이가 공백뿐이면 서버는 같은 문장으로 보고 no-op 200 을 준다.
+ */
+export function tagUnchanged(draft: string, current: string | null): boolean {
+  return draft.trim() === (current ?? '').trim();
+}
 
 /**
  * 카드의 "함께: …" 줄 내용, 숨기면 null (사용자 결정 B, 2026-12-02).
  * 렌더러 문장(위 종류 + 빈 문자열이 아닌 description)이 있으면 동반 대상이 문장과 겹치므로 숨긴다. description 이 null
  * (그 밖의 종류·렌더 실패)이거나 UNKNOWN_DETECTED 고정 문구면 지금처럼 보여 준다. 고정 문구는 문구 비교가 아니라
  * 종류로 가른다(서버 문구가 바뀌어도 동작이 같게). 머리줄의 주체 표기(subjectLabel)는 이 결정과 무관하게 그대로 둔다.
+ * 한계: 사용자가 직접 고친 설명도 같은 규칙으로 숨긴다 — EventView 에 "직접 고침" 표시가 없어 구분할 수 없다(사용자 결정,
+ * 서버 필드 요청 안 함). 사용자가 동반 대상을 빼고 쓰면 카드에서 동반 정보가 보이지 않는다(영상에는 남음).
  */
 export function companionsLine(e: Pick<FeedEvent, 'type' | 'description' | 'companions'>): string | null {
-  const rendered = RENDERED_DESCRIPTION_TYPES.has(e.type) && !!e.description && e.description.trim() !== '';
+  const rendered = TAGGABLE_TYPES.has(e.type) && !!e.description && e.description.trim() !== '';
   return rendered ? null : companionsLabel(e);
 }

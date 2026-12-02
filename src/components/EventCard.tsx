@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
-import { companionsLine, isPhotoOnly, subjectLabel } from '../lib/eventKinds';
+import { companionsLine, isPhotoOnly, isTaggable, subjectLabel } from '../lib/eventKinds';
 import { SignedImage } from './SignedImage';
 import { formatDateTime } from '../lib/format';
 import { useSignedSrc } from '../lib/useSignedSrc';
@@ -8,7 +8,7 @@ import { useSignedSrc } from '../lib/useSignedSrc';
 /*
  * 이벤트 카드 1장 (피드·검색 공용): 종류 아이콘·문구, 시각·주체(사람 이름·동물 종류)·카메라, "함께: …"(설명 문장이
  * 동반 대상을 담으면 생략), 설명,
- * 펼치면 클립(감지 시점부터 재생) — 처음 보는 사람은 클립 대신 사진.
+ * 펼치면 클립(감지 시점부터 재생) — 처음 보는 사람은 클립 대신 사진. 설명을 고칠 수 있는 종류는 패널에 "설명 고치기".
  * 서버 데이터는 텍스트로만 렌더하고, 영상·포스터·사진 주소는 useSignedSrc(http·https 만, 만료 시 onExpired 1회)를 거친다.
  */
 
@@ -51,6 +51,8 @@ interface EventCardProps {
    * 신호로 다시 받지 않는 화면(검색)은 사용자가 할 일을 알려 주는 문구를 넘긴다.
    */
   clipPendingNote?: string;
+  /** 펼친 패널의 "설명 고치기" (고칠 수 있는 종류 — isTaggable — 에만 보인다). 없으면 버튼을 숨긴다. */
+  onEditDescription?: () => void;
 }
 
 const CLIP_PENDING_LIVE = '영상이 아직 도착하지 않았습니다. 도착하면 여기에 자동으로 나타납니다.';
@@ -62,6 +64,7 @@ export function EventCard({
   onToggle,
   onExpired,
   clipPendingNote = CLIP_PENDING_LIVE,
+  onEditDescription,
 }: EventCardProps) {
   const info = typeInfo(e);
   const subject = subjectLabel(e);
@@ -112,6 +115,13 @@ export function EventCard({
           ) : (
             <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
           )}
+          {onEditDescription && isTaggable(e.type) ? (
+            <div className="ev__actions">
+              <button type="button" className="btn btn--secondary btn--small" onClick={onEditDescription}>
+                설명 고치기
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </li>

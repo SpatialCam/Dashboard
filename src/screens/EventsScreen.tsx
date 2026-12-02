@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { eventApi } from '../api/endpoints';
 import type { FeedEvent } from '../api/types';
 import { EventCard } from '../components/EventCard';
+import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
+import { TagEditDialog } from './TagEditDialog';
 
 /** 한 번에 받는 개수와, 재조회 때 다시 받는 최대 개수 (서버 상한 200). */
 const PAGE = 50;
@@ -52,6 +54,9 @@ function Feed({ onSeen }: { onSeen: () => void }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  /** 설명을 고치는 중인 이벤트 (열 때의 값 — 재조회로 목록이 바뀌어도 다이얼로그는 그대로) */
+  const [editing, setEditing] = useState<FeedEvent | null>(null);
+  const toast = useToast();
   const itemsRef = useRef<FeedEvent[]>([]);
   const hasMoreRef = useRef(false);
   const seq = useRef(0);
@@ -175,6 +180,27 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [sendSeen]);
 
+  /**
+   * 설명 저장·되돌리기 성공: 응답으로 그 항목을 바로 바꾼다. 곧 오는 event.updated 가 재조회로 확정한다(순번상 그 재조회가
+   * 이보다 먼저 시작한 재조회를 대신하므로 옛 설명으로 돌아가지 않는다). no-op 200 은 신호가 없지만 바뀐 것도 없다.
+   */
+  function onTagDone(updated: FeedEvent, message: string) {
+    setEditing(null);
+    setFeed((prev) =>
+      prev.status === 'ready'
+        ? { ...prev, items: prev.items.map((x) => (x.eventId === updated.eventId ? updated : x)) }
+        : prev,
+    );
+    toast.push(message, 'success');
+  }
+
+  /** 404(그사이 지워짐·접근 불가): 닫고 목록을 다시 받는다. */
+  function onTagStale(message: string) {
+    setEditing(null);
+    toast.push(message, 'error');
+    void refresh();
+  }
+
   let body;
   if (feed.status === 'loading') {
     body = <Spinner />;
@@ -199,6 +225,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
               open={openId === e.eventId}
               onToggle={() => setOpenId((cur) => (cur === e.eventId ? null : e.eventId))}
               onExpired={refreshSoon}
+              onEditDescription={() => setEditing(e)}
             />
           ))}
         </ul>
@@ -220,6 +247,9 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     <div className="page">
       <PageHead title="이벤트" sub="카메라가 감지한 상황입니다. 항목을 누르면 영상을 볼 수 있습니다." />
       {body}
+      {editing ? (
+        <TagEditDialog event={editing} onClose={() => setEditing(null)} onDone={onTagDone} onStale={onTagStale} />
+      ) : null}
     </div>
   );
 }

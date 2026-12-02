@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { searchApi } from '../api/endpoints';
-import type { SearchResult } from '../api/types';
+import type { FeedEvent, SearchItem, SearchResult } from '../api/types';
 import { EventCard } from '../components/EventCard';
+import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
 import {
   errorMessage,
@@ -19,6 +20,7 @@ import {
   queryProblem,
 } from '../lib/searchFormat';
 import { NoCameras, PageHead, type ScreenProps } from './common';
+import { TagEditDialog } from './TagEditDialog';
 
 /** 마지막 검색의 결과. query 는 실제로 보낸 검색어(입력란은 그 뒤 바뀌었을 수 있다). */
 export type SearchOutcome =
@@ -67,6 +69,9 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
   const [openId, setOpenId] = useState<string | null>(null);
   /** 결과의 썸네일·영상 서명 링크가 만료됨 → "다시 검색" 안내 (자동으로 다시 검색하지 않는다) */
   const [expired, setExpired] = useState(false);
+  /** 설명을 고치는 중인 결과 항목 */
+  const [editing, setEditing] = useState<FeedEvent | null>(null);
+  const toast = useToast();
   const controller = useRef<AbortController | null>(null);
   const seq = useRef(0);
 
@@ -115,6 +120,33 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
     } finally {
       if (id === seq.current) setPending(null);
     }
+  }
+
+  /**
+   * 검색 결과는 SSE 로 다시 받지 않는다(HANDOFF 4절) → 결과 메모리의 그 항목만 바꾸거나 뺀다. 순위·검색 반영(재임베딩)은
+   * 다음 검색에서. 결과가 그사이 바뀌었으면(다른 검색) 그 id 가 없으니 아무것도 바뀌지 않는다.
+   */
+  function updateResultItems(update: (items: SearchItem[]) => SearchItem[]) {
+    onMemory((prev) => {
+      const outcome = prev.outcome;
+      if (outcome?.kind !== 'result') return prev;
+      return { ...prev, outcome: { ...outcome, result: { ...outcome.result, items: update(outcome.result.items) } } };
+    });
+  }
+
+  function onTagDone(updated: FeedEvent, message: string) {
+    setEditing(null);
+    // 응답은 EventView 라 검색 필드(score·matchedBy·episodeKey)가 없다 → 이벤트 필드만 덮고 검색 필드는 그대로 둔다
+    updateResultItems((items) => items.map((x) => (x.eventId === updated.eventId ? { ...x, ...updated } : x)));
+    toast.push(message, 'success');
+  }
+
+  /** 404(그사이 지워짐·접근 불가): 닫고 그 항목을 결과에서 뺀다 — 자동으로 다시 검색하지 않는 규칙은 그대로. */
+  function onTagStale(message: string) {
+    const gone = editing?.eventId;
+    setEditing(null);
+    if (gone) updateResultItems((items) => items.filter((x) => x.eventId !== gone));
+    toast.push(message, 'error');
   }
 
   function onSubmit(e: FormEvent) {
@@ -176,6 +208,7 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
                   onExpired={() => setExpired(true)}
                   // 검색 결과는 클립 도착 신호로 다시 받지 않는다 → 기다리지 않게 할 일을 알려 준다
                   clipPendingNote="영상이 아직 도착하지 않았습니다. 잠시 후 다시 검색해 보세요."
+                  onEditDescription={() => setEditing(e)}
                 />
               ))}
             </ul>
@@ -228,6 +261,9 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
         ) : null}
       </div>
       {body}
+      {editing ? (
+        <TagEditDialog event={editing} onClose={() => setEditing(null)} onDone={onTagDone} onStale={onTagStale} />
+      ) : null}
     </div>
   );
 }

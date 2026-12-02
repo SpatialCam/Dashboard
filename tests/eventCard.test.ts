@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Companion, FeedEvent } from '../src/api/types.ts';
-import { companionsLabel, companionsLine } from '../src/lib/eventKinds.ts';
+import { companionsLabel, companionsLine, isTaggable, tagUnchanged } from '../src/lib/eventKinds.ts';
 
 type LineInput = Pick<FeedEvent, 'type' | 'description' | 'companions'>;
 
@@ -55,5 +55,27 @@ describe('companionsLine (사용자 결정 B)', () => {
     assert.equal(companionsLine(ev('FALL', null, [])), null);
     assert.equal(companionsLine(ev('FALL', sentence, [])), null);
     assert.equal(companionsLine(ev('UNKNOWN_DETECTED', '등록되지 않은 사람이 감지되었다.', [])), null);
+  });
+});
+
+describe('설명 고치기 (서버 6-3 D)', () => {
+  test('고칠 수 있는 종류 = 서버 TAGGABLE (오래 머무름·넘어짐·이동)', () => {
+    assert.equal(isTaggable('LOITERING'), true);
+    assert.equal(isTaggable('FALL'), true);
+    assert.equal(isTaggable('TRANSIT'), true);
+    assert.equal(isTaggable('UNKNOWN_DETECTED'), false);
+    assert.equal(isTaggable('UNRECOGNIZED'), false);
+  });
+
+  test('바뀐 게 없으면(앞뒤 공백만 다름) 요청하지 않는다', () => {
+    assert.equal(tagUnchanged('거실에서 넘어졌다.', '거실에서 넘어졌다.'), true);
+    assert.equal(tagUnchanged('  거실에서 넘어졌다.\n', '거실에서 넘어졌다.'), true);
+    assert.equal(tagUnchanged('거실에서 넘어졌다', '거실에서 넘어졌다.'), false);
+  });
+
+  test('설명이 없던(null) 이벤트: 빈칸이면 그대로, 글을 쓰면 바뀜', () => {
+    assert.equal(tagUnchanged('', null), true);
+    assert.equal(tagUnchanged('   ', null), true);
+    assert.equal(tagUnchanged('엄마가 소파에 앉아 있었다.', null), false);
   });
 });

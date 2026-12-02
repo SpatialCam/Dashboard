@@ -89,7 +89,7 @@ npm audit --audit-level=high
 
 ```bash
 npm run build
-cd ../spatialcam-server && ./gradlew bootRun    # http://localhost:8080
+cd ../spatialcam-server && ./gradlew bootRun    # http://127.0.0.1:8080
 ```
 
 > Vite 개발 서버가 내준 HTML 에는 서버의 Content-Security-Policy 가 붙지 않는다. CSP 호환성은 반드시 위 경로로 확인한다.

@@ -135,6 +135,12 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
     });
   }
 
+  /*
+   * 피드(EventsScreen onTagDone)와 달리 순번을 올릴 필요가 없다 — PATCH 보다 먼저 시작된 검색 응답이 늦게 와 옛 문장으로
+   * 덮는 경로가 없다(검토 확인 12-02): 검색 중에는 결과 대신 Spinner 라 카드·"설명 고치기" 를 누를 수 없고, 다이얼로그가
+   * 열려 있는 동안은 showModal 이 페이지를 inert 로 만들어 새 검색(입력·다시 검색·다시 시도)을 시작할 수 없다.
+   * 이 둘 중 하나가 바뀌면(예: 검색 중에도 이전 결과를 보여 줌) 여기서도 seq.current++ 로 진행 중 검색을 버려야 한다.
+   */
   function onTagDone(updated: FeedEvent, message: string) {
     setEditing(null);
     // 응답은 EventView 라 검색 필드(score·matchedBy·episodeKey)가 없다 → replaceEvent 가 이벤트 필드만 덮는다

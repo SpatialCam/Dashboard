@@ -12,21 +12,30 @@
 /** 서버가 시도 횟수 제한으로 잠갔을 때의 ProblemDetail type. */
 export const PROBLEM_TOO_MANY_ATTEMPTS = 'urn:spatialcam:problem:too-many-attempts';
 
-/** 남은 초로 쓸 수 있는 값인가 (0 이상 유한 정수로 내림). 아니면 null. */
-function seconds(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
-  return Math.floor(value);
+/**
+ * 보여 줄 수 있는 최대 대기(24시간). 넘으면 값을 믿지 않고 "잠시 후" 문구로 — 잘못된 값이 "1.6e+19분" 처럼 보이지 않게.
+ * 서버 기본 잠금은 15분이다.
+ */
+export const MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60;
+
+/** 본문 값으로 쓸 수 있나: 0 초과 ~ 24시간 이하 유한 수(초, 내림). 0·음수·너무 큰 값·숫자 아님은 null. */
+function bodySeconds(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_RETRY_AFTER_SECONDS) return null;
+  return Math.max(1, Math.floor(value));
 }
 
 /**
- * 남은 시간: 본문 retryAfterSeconds 를 먼저, 없으면 Retry-After 헤더의 정수 초.
- * 헤더의 HTTP-date 형식은 읽지 않는다(서버는 초만 보낸다 — 시계 차이로 틀린 시간을 보이느니 일반 문구).
+ * 남은 시간: 본문 retryAfterSeconds(0 초과일 때만)를 먼저, 아니면 Retry-After 헤더의 정수 초(숫자만 — "60, 60" 처럼
+ * 헤더가 둘 합쳐진 값·HTTP-date 는 읽지 않는다. 서버는 초만 보낸다 — 시계 차이로 틀린 시간을 보이느니 일반 문구).
+ * 어느 쪽이든 24시간을 넘으면 null.
  */
 export function retryAfterSeconds(bodyValue: unknown, header: string | null): number | null {
-  const fromBody = seconds(bodyValue);
+  const fromBody = bodySeconds(bodyValue);
   if (fromBody !== null) return fromBody;
   const h = header?.trim() ?? '';
-  return /^\d{1,9}$/.test(h) ? Number(h) : null;
+  if (!/^\d{1,9}$/.test(h)) return null;
+  const n = Number(h);
+  return n <= MAX_RETRY_AFTER_SECONDS ? n : null;
 }
 
 /**

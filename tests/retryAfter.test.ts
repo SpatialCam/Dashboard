@@ -21,6 +21,26 @@ describe('retryAfterSeconds', () => {
     assert.equal(retryAfterSeconds(Number.NaN, '60'), 60);
   });
 
+  test('24시간(86400초) 상한 — 넘으면 모름(null) → "잠시 후" 문구', () => {
+    assert.equal(retryAfterSeconds(86400, null), 86400);
+    assert.equal(retryAfterSeconds(86401, null), null);
+    assert.equal(retryAfterSeconds(1e21, null), null);
+    assert.equal(retryAfterSeconds(null, '86400'), 86400);
+    assert.equal(retryAfterSeconds(null, '86401'), null);
+    assert.equal(retryAfterSeconds(null, '999999999'), null);
+    assert.equal(tooManyMessage(PROBLEM_TOO_MANY_ATTEMPTS, retryAfterSeconds(1e21, null)), '실패한 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.');
+  });
+
+  test('본문 0 은 쓰지 않고 헤더로 (0 초과일 때만 본문 우선)', () => {
+    assert.equal(retryAfterSeconds(0, '60'), 60);
+    assert.equal(retryAfterSeconds(0, null), null);
+    assert.equal(retryAfterSeconds(1e21, '60'), 60); // 본문이 상한을 넘으면 헤더
+  });
+
+  test('헤더 "60, 60"(두 헤더가 합쳐진 값)은 모름', () => {
+    assert.equal(retryAfterSeconds(null, '60, 60'), null);
+  });
+
   test('HTTP-date·음수·소수·빈 헤더는 모름(null)', () => {
     assert.equal(retryAfterSeconds(null, 'Wed, 02 Dec 2026 05:00:00 GMT'), null);
     assert.equal(retryAfterSeconds(null, '-1'), null);

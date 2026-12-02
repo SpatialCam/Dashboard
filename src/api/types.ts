@@ -38,7 +38,7 @@ export interface Suggestion {
   targetEventId?: string | null;
 }
 
-/** GET /api/unknowns — UnknownController.UnknownView. snapshotUrl 은 10분짜리 서명 링크(아직 없으면 null). */
+/** GET /api/unknowns — UnknownController.UnknownView. snapshotUrl 은 10분짜리 서명 링크(아직 없거나 서명 실패 중이면 null). */
 export interface Unknown {
   eventId: string;
   cameraId: string;
@@ -60,9 +60,13 @@ export interface Profile {
   updatedAt: string;
 }
 
-/** EventController.ClipView. contentType 이 video/mp4 일 때만 브라우저가 재생할 수 있다. */
+/**
+ * EventController.ClipView. contentType 이 video/mp4 일 때만 브라우저가 재생할 수 있다.
+ * url·keyframeUrl 은 시간 제한 서명 링크 — 서명이 실패하는 동안(서버 83b3938, EC2 역할 문제 등)에는 clip 객체는 있고
+ * 링크만 null 일 수 있다. 화면은 useSignedSrc 로 null 을 대체 표시한다.
+ */
 export interface Clip {
-  url: string;
+  url: string | null;
   contentType: string;
   startTime: string;
   eventTime: string;
@@ -82,7 +86,7 @@ export interface FeedEvent {
   localId: string | null;
   personName: string | null;
   clip: Clip | null;
-  /** UNKNOWN_DETECTED 의 사람 사진(10분 서명 링크). 업로드 전·없음·다른 종류면 null */
+  /** UNKNOWN_DETECTED 의 사람 사진(10분 서명 링크). 업로드 전·없음·다른 종류·서명 실패 중이면 null */
   snapshotUrl: string | null;
   unread: boolean;
   /** 장면에 함께 있던 대상 (주체 제외, 서버 순서). 없으면 빈 배열 */

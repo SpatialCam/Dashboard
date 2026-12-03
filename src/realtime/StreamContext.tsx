@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Signal, SignalName, StreamClient, StreamStatus } from './stream';
 
 const StreamContext = createContext<StreamClient | null>(null);
@@ -9,6 +9,12 @@ export function StreamProvider({ client, children }: { client: StreamClient; chi
 
 function useStreamClient(): StreamClient | null {
   return useContext(StreamContext);
+}
+
+/** 인증 쿠키가 바뀐 직후 실시간 연결을 새 쿠키로 다시 연다 (StreamClient.reconnect). Provider 밖이면 아무것도 안 함. */
+export function useStreamReconnect(): () => void {
+  const client = useStreamClient();
+  return useCallback(() => client?.reconnect(), [client]);
 }
 
 export function useStreamStatus(): StreamStatus {

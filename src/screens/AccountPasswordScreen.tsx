@@ -15,6 +15,7 @@ import {
   type PasswordField,
 } from '../lib/passwordChange';
 import { useSingleFlight } from '../lib/useSingleFlight';
+import { useStreamReconnect } from '../realtime/StreamContext';
 import { PageHead } from './common';
 
 interface Props {
@@ -36,6 +37,7 @@ interface Props {
  */
 export function AccountPasswordScreen({ username, onDone }: Props) {
   const toast = useToast();
+  const reconnectStream = useStreamReconnect();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -68,6 +70,8 @@ export function AccountPasswordScreen({ username, onDone }: Props) {
     void run(async () => {
       try {
         await authApi.changePassword(cur, pw);
+        // 서버가 이 사용자의 SSE 를 닫는다 → 새 쿠키로 바로 다시 연다(로그인 화면·"세션 만료" 없이, realtime/stream.ts reconnect)
+        reconnectStream();
         toast.push('비밀번호를 바꿨습니다. 다른 기기에서는 다시 로그인해야 합니다.', 'success');
         onDone();
       } catch (err) {

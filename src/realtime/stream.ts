@@ -76,6 +76,24 @@ export class StreamClient {
     this.setStatus('closed');
   }
 
+  /**
+   * 지금 연결을 버리고 곧바로 새 EventSource 를 연다 — 인증 쿠키가 바뀐 직후(비밀번호 변경 성공)에 쓴다.
+   * 서버는 변경 성공 때 그 사용자의 SSE 를 닫는다(server b60a83a 후속). 그냥 두면 브라우저가 3초 뒤 스스로 다시 붙거나,
+   * 옛 쿠키로 붙어 401 → me 확인 → 백오프(10초)를 거친다. 그 사이 me 가 옛 쿠키로 나가면 로그인 화면으로 갈 수도 있다.
+   * 새 쿠키를 받은 뒤 여기서 바로 다시 열면 옛 연결의 끊김·오류는 `this.source !== source` 로 무시된다.
+   * 남는 한계: 서버가 SSE 를 닫고 3초가 넘게 지나서야 변경 응답이 도착하면(아주 느린 망) 브라우저의 자동 재연결이 먼저 옛 쿠키로
+   * 나갈 수 있다 — 그래도 me 는 그보다 뒤라 대개 새 쿠키로 확인된다.
+   */
+  reconnect(): void {
+    if (this.stopped) return;
+    window.clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.source?.close();
+    this.source = null;
+    this.backoffMs = INITIAL_BACKOFF_MS;
+    this.connect();
+  }
+
   onSignal(listener: (signal: Signal) => void): () => void {
     this.signalListeners.add(listener);
     return () => this.signalListeners.delete(listener);
@@ -129,7 +147,9 @@ export class StreamClient {
     this.source = null;
     this.setStatus('closed');
     const auth = await this.checkAuth();
-    if (this.stopped) return;
+    // 확인하는 사이 reconnect() 로 새 연결이 열렸으면 이 옛 연결의 결과는 버린다 — 옛 쿠키로 나간 me 의 401 이 새 쿠키로 이미
+    // 붙은 화면을 로그인 화면으로 보내지 않게 (비밀번호 변경 직후)
+    if (this.stopped || this.source !== null) return;
     if (auth === 'unauthorized') {
       this.stop();
       this.onUnauthorized();

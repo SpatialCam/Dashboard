@@ -37,8 +37,22 @@ export function AccountMenu({ username, passwordHref, onLogout, loggingOut }: Pr
     };
   }, [open]);
 
+  /**
+   * 포커스가 메뉴 밖으로 나가면 닫는다(키보드 Tab). relatedTarget 이 null 일 때는 바로 닫지 않는다 — Safari 는 마우스로 누른
+   * 버튼·링크에 포커스를 주지 않아, 키보드로 연 뒤 항목을 마우스로 누르면 blur(relatedTarget null)가 click 보다 먼저 와서 목록이
+   * 사라지고 click 이 빗나간다(reviewer N-2). 그때는 다음 tick 의 activeElement 로 판단한다: 메뉴 밖의 실제 요소로 갔을 때만
+   * 닫고, body(포커스 없음)면 그대로 둔다 — 바깥 누르기는 pointerdown 이 따로 닫는다.
+   */
   function onBlur(e: FocusEvent<HTMLDivElement>) {
-    if (!(e.relatedTarget instanceof Node) || !rootRef.current?.contains(e.relatedTarget)) setOpen(false);
+    const inside = (node: unknown) => node instanceof Node && rootRef.current?.contains(node) === true;
+    if (e.relatedTarget instanceof Node) {
+      if (!inside(e.relatedTarget)) setOpen(false);
+      return;
+    }
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && !inside(active)) setOpen(false);
+    }, 0);
   }
 
   return (

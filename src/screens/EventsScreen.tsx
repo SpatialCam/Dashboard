@@ -5,7 +5,7 @@ import { EventCard } from '../components/EventCard';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
-import { eventTime, mergeEvents, replaceEvent } from '../lib/eventKinds';
+import { mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
 import { TagEditDialog } from './TagEditDialog';
@@ -73,8 +73,8 @@ function Feed({ onSeen }: { onSeen: () => void }) {
       let items = page;
       let hasMore = full;
       if (full && lastOfPage && loaded.length > page.length) {
-        const last = eventTime(lastOfPage);
-        items = mergeEvents(page, loaded.filter((e) => eventTime(e) < last));
+        // 페이지 마지막과 같은 밀리초인 받은 항목도 남긴다 (lib/eventKinds.ts mergeAfterPage)
+        items = mergeAfterPage(page, loaded);
         hasMore = hasMoreRef.current;
       }
       setFeed({ status: 'ready', items, hasMore, refreshError: null });
@@ -105,12 +105,13 @@ function Feed({ onSeen }: { onSeen: () => void }) {
   });
 
   async function loadMore() {
-    const oldest = itemsRef.current[itemsRef.current.length - 1];
-    if (loadingMore || !oldest) return;
+    // 마지막 항목의 (occurredAt, eventId) — 같은 밀리초 이벤트가 페이지 경계에 걸려도 빠지지 않게 (서버 7f42860)
+    const cursor = nextPageCursor(itemsRef.current);
+    if (loadingMore || !cursor) return;
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const more = await eventApi.list(PAGE, oldest.occurredAt);
+      const more = await eventApi.list(PAGE, cursor);
       setFeed((prev) =>
         prev.status === 'ready' ? { ...prev, items: mergeEvents(prev.items, more), hasMore: more.length === PAGE } : prev,
       );

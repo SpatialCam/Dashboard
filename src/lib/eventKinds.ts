@@ -1,4 +1,4 @@
-import type { FeedEvent } from '../api/types';
+import type { FeedEvent, PageCursor } from '../api/types';
 
 /*
  * 이벤트 종류·대상 클래스의 화면 표기 (EventCard 와 테스트가 같이 쓴다).
@@ -114,11 +114,38 @@ export function eventTime(e: Pick<FeedEvent, 'occurredAt'>): number {
 /**
  * 두 목록을 합쳐 eventId 로 중복 제거, 최신순 정렬 (피드·사람별 목록의 재조회·더 보기). 같은 id 는 앞 목록(더 새로 받은
  * 쪽)을 쓴다.
+ *
+ * 같은 밀리초끼리는 **순서를 바꾸지 않는다**(Array.prototype.sort 는 안정 정렬) — 서버 순서 (wall_time desc, event_id desc)
+ * 를 그대로 둔다. 화면에서 event_id 를 다시 비교하지 않는 이유: 서버 정렬은 DB collation 기준이라 JS 문자열 비교와 다를 수
+ * 있다. 그래서 호출자는 서버 순서상 앞선 목록을 앞에 넘긴다(더 보기: 기존 목록 → 새 페이지).
  */
 export function mergeEvents(fresh: readonly FeedEvent[], older: readonly FeedEvent[]): FeedEvent[] {
   const seen = new Set(fresh.map((e) => e.eventId));
   const out = fresh.concat(older.filter((e) => !seen.has(e.eventId)));
   return out.sort((a, b) => eventTime(b) - eventTime(a));
+}
+
+/**
+ * 목록 마지막 항목(서버 순서상 가장 뒤)의 (occurredAt, eventId). 같은 밀리초 이벤트가 페이지 경계에 걸려도 빠지지 않게
+ * 서버가 (wall_time, event_id) < (before, beforeId) 로 다음 페이지를 고른다. 값이 비어 있으면 null(더 보기 안 함).
+ * 옛 서버는 beforeId 를 모르는 파라미터로 무시하고 before 만으로 동작한다(그때는 같은 밀리초 경계 한계가 남음).
+ */
+export function nextPageCursor(items: readonly Pick<FeedEvent, 'occurredAt' | 'eventId'>[]): PageCursor | null {
+  const last = items[items.length - 1];
+  if (!last || !last.occurredAt || !last.eventId) return null;
+  return { before: last.occurredAt, beforeId: last.eventId };
+}
+
+/**
+ * 재조회(첫 페이지를 이미 본 만큼 다시 받기) 결과에, 그 페이지보다 뒤의 이미 받은 항목을 이어 붙인다.
+ * 페이지 마지막 항목과 **같은 밀리초**인 받은 항목도 남긴다 — 페이지에 들어 있으면 id 로 빠지고, 없으면 서버 순서상 페이지
+ * 뒤라 이어 붙여야 한다(전에는 `<` 로 잘라 같은 밀리초 항목이 사라졌다). 안정 정렬이라 그 항목들은 페이지 뒤에 남는다.
+ */
+export function mergeAfterPage(page: readonly FeedEvent[], loaded: readonly FeedEvent[]): FeedEvent[] {
+  const last = page[page.length - 1];
+  if (!last) return [...loaded];
+  const lastTime = eventTime(last);
+  return mergeEvents(page, loaded.filter((e) => eventTime(e) <= lastTime));
 }
 
 /** 404(지워짐·접근 불가) — 그 항목을 뺀다 (자동으로 다시 검색하지 않는 검색 결과용). */

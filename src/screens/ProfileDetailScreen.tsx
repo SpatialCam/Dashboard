@@ -6,7 +6,7 @@ import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
-import { eventTime, mergeEvents, replaceEvent } from '../lib/eventKinds';
+import { mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
 import { useStreamRefresh } from '../realtime/StreamContext';
@@ -82,8 +82,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
       let items = page;
       let hasMore = full;
       if (full && lastOfPage && loaded.length > page.length) {
-        const last = eventTime(lastOfPage);
-        items = mergeEvents(page, loaded.filter((e) => eventTime(e) < last));
+        items = mergeAfterPage(page, loaded);
         hasMore = hasMoreRef.current;
       }
       setList({ status: 'ready', items, hasMore, refreshError: null });
@@ -120,12 +119,12 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
   useStreamRefresh(['profile.changed'], () => void profiles.reload());
 
   async function loadMore() {
-    const oldest = itemsRef.current[itemsRef.current.length - 1];
-    if (loadingMore || !oldest) return;
+    const cursor = nextPageCursor(itemsRef.current);
+    if (loadingMore || !cursor) return;
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const more = await eventApi.listByProfile(profileId, PAGE, oldest.occurredAt);
+      const more = await eventApi.listByProfile(profileId, PAGE, cursor);
       setList((prev) =>
         prev.status === 'ready' ? { ...prev, items: mergeEvents(prev.items, more), hasMore: more.length === PAGE } : prev,
       );

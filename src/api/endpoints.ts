@@ -1,5 +1,5 @@
 import { request, requestWithStatus } from './client';
-import type { Camera, CandidateFrame, FeedEvent, Me, Profile, RecoveryResult, SearchResult, Unknown } from './types';
+import type { Camera, CandidateFrame, FeedEvent, PageCursor, Me, Profile, RecoveryResult, SearchResult, Unknown } from './types';
 
 /** 계정 (/api/auth/*). login·signup·recovery·password-reset 은 공개 경로라 401 이 "로그인 만료" 가 아니다. */
 export const authApi = {
@@ -107,11 +107,21 @@ export const searchApi = {
   status: (signal?: AbortSignal) => request<{ enabled: boolean }>('/api/search/status', { signal }),
 };
 
-/** 이벤트 피드 (/api/events, USER). 최신순, before(서버가 준 occurredAt 그대로)로 더 보기. */
+/** 다음 페이지 위치를 쿼리에 싣는다 — before·beforeId 를 함께, 아니면 둘 다 뺀다(beforeId 만은 서버 400). */
+function setCursor(query: URLSearchParams, cursor: PageCursor | null): void {
+  if (!cursor || !cursor.before || !cursor.beforeId) return;
+  query.set('before', cursor.before);
+  query.set('beforeId', cursor.beforeId);
+}
+
+/**
+ * 이벤트 피드 (/api/events, USER). 최신순(서버 wall_time desc, event_id desc). 더 보기는 마지막 항목의
+ * (occurredAt, eventId) 를 before·beforeId 로 (서버 7f42860 — 옛 서버는 beforeId 를 무시하고 before 만 쓴다).
+ */
 export const eventApi = {
-  list: (limit: number, before: string | null, signal?: AbortSignal) => {
+  list: (limit: number, cursor: PageCursor | null, signal?: AbortSignal) => {
     const query = new URLSearchParams({ limit: String(limit) });
-    if (before) query.set('before', before);
+    setCursor(query, cursor);
     return request<FeedEvent[]>(`/api/events?${query.toString()}`, { signal });
   },
 
@@ -120,9 +130,9 @@ export const eventApi = {
    * 체류·넘어짐·이동만(처음 보는 사람 제외), 이름은 발생 시각 기준(as-of)이라 등록 전 이벤트도 들어 있다.
    * 404 = 남의 것·없음·삭제된 사람, 400 = 빈 id·64자 초과.
    */
-  listByProfile: (profileId: string, limit: number, before: string | null, signal?: AbortSignal) => {
+  listByProfile: (profileId: string, limit: number, cursor: PageCursor | null, signal?: AbortSignal) => {
     const query = new URLSearchParams({ profileId, limit: String(limit) });
-    if (before) query.set('before', before);
+    setCursor(query, cursor);
     return request<FeedEvent[]>(`/api/events?${query.toString()}`, { signal });
   },
 

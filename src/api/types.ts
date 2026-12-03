@@ -101,6 +101,15 @@ export interface Clip {
 }
 
 /** GET /api/events — EventController.EventView. type 은 "FALL" 등, 서버가 모르는 종류는 "UNRECOGNIZED". */
+/**
+ * 피드·사람별 목록의 다음 페이지 위치 = 목록 마지막 항목의 (occurredAt, eventId) (서버 7f42860, 2026-12-04).
+ * 서버는 (wall_time, event_id) < (before, beforeId) 로 고른다. **둘을 항상 함께** 보낸다 — beforeId 만·빈 값은 400.
+ */
+export interface PageCursor {
+  before: string;
+  beforeId: string;
+}
+
 export interface FeedEvent {
   eventId: string;
   cameraId: string;

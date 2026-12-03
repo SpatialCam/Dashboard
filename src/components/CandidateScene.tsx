@@ -72,7 +72,7 @@ function SceneFigure({ frame, onExpired }: { frame: CandidateFrame; onExpired: (
           </svg>
         ) : null}
       </span>
-      <figcaption className="photo-view__caption muted">{sceneCaption(frame.match)}</figcaption>
+      <figcaption className="photo-view__caption muted">{sceneCaption(frame)}</figcaption>
     </figure>
   );
 }

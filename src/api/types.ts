@@ -65,10 +65,10 @@ export interface CandidateFrame {
   keyframeUrl: string | null;
   sourceEventId: string;
   /**
-   * 그 이벤트 시각 − 감지 시각(초). 화면에 내보내지 않는다 — 엣지가 이벤트 시각을 앞당겨 실제 프레임 시각과 최대 3.5 s
-   * 어긋날 수 있다(12-03).
+   * 대표 프레임 사진 시각 − 후보 사진 시각(초, 음수 = 후보 사진보다 앞). 서버 S6(judged_wall_ms) 부터 판정 시각 기준이라
+   * 앞당김 오차가 없다 → 캡션에 "약 N초 전/뒤 장면" 으로 쓴다(lib/candidates.ts sceneOffsetLabel, 12-04). 없으면 생략.
    */
-  offsetSec: number;
+  offsetSec?: number | null;
   /** 그 사람 위치(대표 프레임 기준). 모르면 null → 박스 없이 */
   box: NormalizedBox | null;
   /** track = 같은 track(같은 사람 확실), local-id = 같은 로컬 id 를 as-of 로 이음(추정) */

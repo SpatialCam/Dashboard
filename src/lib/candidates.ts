@@ -124,11 +124,32 @@ export function sceneBox(box: NormalizedBox | null | undefined): NormalizedBox |
 }
 
 /**
- * 장면 아래 문구. 시각(offsetSec)은 쓰지 않는다 — 엣지가 이벤트 시각을 앞당겨 실제 프레임과 최대 3.5 s 어긋날 수 있다(12-03).
- * local-id 는 같은 track 이 아니라 같은 로컬 id 를 이은 것이라 "추정" 으로 약하게 말한다.
+ * 장면이 후보 사진보다 얼마나 앞·뒤인지 대략값 ("약 1초 전", "약 1분 뒤"). |offsetSec| < 1 이거나 값이 없으면(옛 서버) null.
+ * offsetSec = 대표 프레임 사진 시각 − 후보 사진 시각(초). 서버 S6(judged_wall_ms) 부터 판정 시각 기준이라 엣지의 이벤트 시각
+ * 앞당김(최대 3.5 s) 오차가 없다(사용자 결정 (가), 12-04 — 12-03 의 "쓰지 않는다" 를 바꿈).
+ * 반올림: 60 s 미만은 초, 그 이상은 분, 3600 s 이상은 시간 단위로 반올림. 반올림해 다음 단위에 닿으면 그 단위로
+ * (59.6 s → "약 1분"). 부호: 음수 = 후보 사진보다 앞(전), 양수 = 뒤.
  */
-export function sceneCaption(match: CandidateFrame['match']): string {
-  return match === 'track' ? '장면 전체' : '장면 전체 · 같은 사람으로 추정';
+export function sceneOffsetLabel(offsetSec: number | null | undefined): string | null {
+  if (typeof offsetSec !== 'number' || !Number.isFinite(offsetSec)) return null;
+  const abs = Math.abs(offsetSec);
+  if (abs < 1) return null;
+  const dir = offsetSec < 0 ? '전' : '뒤';
+  const sec = Math.round(abs);
+  if (sec < 60) return `약 ${sec}초 ${dir}`;
+  const min = Math.round(abs / 60);
+  if (min < 60) return `약 ${min}분 ${dir}`;
+  return `약 ${Math.round(abs / 3600)}시간 ${dir}`;
+}
+
+/**
+ * 장면 아래 문구. 시간 차가 1 s 이상이면 "약 N초 전 장면", 아니면(또는 옛 서버라 값이 없으면) "장면 전체".
+ * local-id 는 같은 track 이 아니라 같은 로컬 id 를 이은 것이라 "같은 사람으로 추정" 으로 약하게 말한다.
+ */
+export function sceneCaption(frame: Pick<CandidateFrame, 'match' | 'offsetSec'>): string {
+  const offset = sceneOffsetLabel(frame.offsetSec);
+  const head = offset ? `${offset} 장면` : '장면 전체';
+  return frame.match === 'track' ? head : `${head} · 같은 사람으로 추정`;
 }
 
 const RANDOM_LOCAL_ID =/^unknown-([0-9a-f]{16})$/i;

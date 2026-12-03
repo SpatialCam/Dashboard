@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { NormalizedBox, Suggestion, Unknown } from '../src/api/types.ts';
-import { pickSimilar, sceneBox, sceneCaption, shortLocalId, similarGroups } from '../src/lib/candidates.ts';
+import { pickSimilar, sceneBox, sceneCaption, sceneOffsetLabel, shortLocalId, similarGroups } from '../src/lib/candidates.ts';
 import { isPhotoOnly, subjectLabel } from '../src/lib/eventKinds.ts';
 
 function unknown(eventId: string, localId: string, detectedAt: string, extra: Partial<Unknown> = {}): Unknown {
@@ -201,10 +201,31 @@ describe('sceneBox / sceneCaption — 장면 전체 (서버 A-2)', () => {
     for (const box of bad) assert.equal(sceneBox(box), null);
   });
 
-  test('문구에 시각이 없고, local-id 는 추정으로 약하게', () => {
-    assert.equal(sceneCaption('track'), '장면 전체');
-    assert.equal(sceneCaption('local-id'), '장면 전체 · 같은 사람으로 추정');
-    for (const m of ['track', 'local-id'] as const) assert.equal(/\d/.test(sceneCaption(m)), false);
+  test('시간 차가 1 s 미만이거나 없으면(옛 서버) "장면 전체", local-id 는 추정으로 약하게', () => {
+    assert.equal(sceneCaption({ match: 'track', offsetSec: 0.4 }), '장면 전체');
+    assert.equal(sceneCaption({ match: 'local-id', offsetSec: -0.99 }), '장면 전체 · 같은 사람으로 추정');
+    assert.equal(sceneCaption({ match: 'track' }), '장면 전체');
+    assert.equal(sceneCaption({ match: 'track', offsetSec: null }), '장면 전체');
+    assert.equal(sceneCaption({ match: 'track', offsetSec: Number.NaN }), '장면 전체');
+  });
+
+  test('시간 차 1 s 이상 — 실제 예 0ff4 −1.434 → 약 1초 전, 6d12 +75.5 → 약 1분 뒤', () => {
+    assert.equal(sceneCaption({ match: 'track', offsetSec: -1.434 }), '약 1초 전 장면');
+    assert.equal(sceneCaption({ match: 'track', offsetSec: 75.5 }), '약 1분 뒤 장면');
+    assert.equal(sceneCaption({ match: 'local-id', offsetSec: -12.6 }), '약 13초 전 장면 · 같은 사람으로 추정');
+  });
+
+  test('sceneOffsetLabel — 반올림과 단위 경계', () => {
+    assert.equal(sceneOffsetLabel(1), '약 1초 뒤');
+    assert.equal(sceneOffsetLabel(-1), '약 1초 전');
+    assert.equal(sceneOffsetLabel(59.4), '약 59초 뒤');
+    assert.equal(sceneOffsetLabel(59.6), '약 1분 뒤');
+    assert.equal(sceneOffsetLabel(-90), '약 2분 전');
+    assert.equal(sceneOffsetLabel(3569), '약 59분 뒤');
+    assert.equal(sceneOffsetLabel(3600), '약 1시간 뒤');
+    assert.equal(sceneOffsetLabel(-7300), '약 2시간 전');
+    assert.equal(sceneOffsetLabel(0.999), null);
+    assert.equal(sceneOffsetLabel(Number.POSITIVE_INFINITY), null);
   });
 });
 

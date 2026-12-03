@@ -10,9 +10,13 @@ const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'u
 const FORMS = ['../src/screens/CamerasScreen.tsx', '../src/screens/auth/RecoveryScreen.tsx'];
 
 describe('기기 칸 autocomplete', () => {
-  test('기기 비밀번호: 가리되 new-password — 저장된 로그인 비밀번호를 채우지 않는다', () => {
+  test('기기 비밀번호: 가리되 one-time-code — 저장된 로그인 채우기도, 강력한 비밀번호 추천도 없다', () => {
     assert.equal(DEVICE_SECRET_INPUT.type, 'password');
-    assert.equal(DEVICE_SECRET_INPUT.autoComplete, 'new-password');
+    // current-password = 저장된 로그인 채움, new-password = 비밀번호 추천(12-03 사용자 거부), off = Chrome 이 password 칸에선 무시
+    assert.equal(DEVICE_SECRET_INPUT.autoComplete, 'one-time-code');
+    for (const bad of ['current-password', 'new-password', 'off', 'username']) {
+      assert.equal(DEVICE_SECRET_INPUT.autoComplete === bad, false, bad);
+    }
     assert.equal(DEVICE_SECRET_INPUT['data-1p-ignore'], 'true');
     assert.equal(DEVICE_SECRET_INPUT['data-lpignore'], 'true');
   });
@@ -31,7 +35,8 @@ describe('기기 칸 autocomplete', () => {
       assert.equal(src.includes('{...CAMERA_ID_INPUT}'), true, path);
       assert.equal(src.includes('{...DEVICE_SECRET_INPUT}'), true, path);
     }
-    // 카메라 화면에는 상수를 거치지 않은 password 칸이 없다
+    // 카메라 화면에는 상수를 거치지 않은 password 칸이 없다 (짝 없는 카메라 ID 칸 = 로그인 아이디 칸으로 보이지 않음)
     assert.equal(source(FORMS[0] ?? '').includes('type="password"'), false);
+    assert.equal(/autoComplete="(new|current)-password"/.test(source(FORMS[0] ?? '')), false);
   });
 });

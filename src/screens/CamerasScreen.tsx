@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { cameraApi } from '../api/endpoints';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
+import { CAMERA_ID_INPUT, DEVICE_SECRET_INPUT } from '../lib/deviceFields';
 import { formatDateTime } from '../lib/format';
 import { errorMessage, isStatus } from '../lib/errors';
 import { useSingleFlight } from '../lib/useSingleFlight';
@@ -109,14 +110,10 @@ function ClaimForm({ onClaimed }: { onClaimed: () => Promise<void> }) {
       <form className="form" onSubmit={submit} noValidate>
         <label className="field">
           <span className="field__label">카메라 ID</span>
+          {/* 브라우저가 로그인 정보를 채우지 않게 하는 속성 (lib/deviceFields.ts) */}
           <input
             className="input mono"
-            name="camera-id"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            maxLength={64}
+            {...CAMERA_ID_INPUT}
             value={cameraId}
             onChange={(e) => setCameraId(e.target.value)}
             disabled={busy}
@@ -127,9 +124,7 @@ function ClaimForm({ onClaimed }: { onClaimed: () => Promise<void> }) {
           <span className="field__label">기기 비밀번호</span>
           <input
             className="input mono"
-            type="password"
-            name="device-secret"
-            autoComplete="off"
+            {...DEVICE_SECRET_INPUT}
             value={deviceSecret}
             onChange={(e) => setDeviceSecret(e.target.value)}
             disabled={busy}

@@ -3,6 +3,7 @@ import { authApi } from '../../api/endpoints';
 import { PasswordRules } from '../../components/PasswordRules';
 import { FormMessage } from '../../components/ui';
 import { checkPassword } from '../../lib/accountRules';
+import { CAMERA_ID_INPUT, DEVICE_SECRET_INPUT } from '../../lib/deviceFields';
 import { errorMessage, MESSAGES } from '../../lib/errors';
 import { useSingleFlight } from '../../lib/useSingleFlight';
 import { AuthLayout } from './AuthLayout';
@@ -88,14 +89,10 @@ function VerifyStep({
       <form className="form" onSubmit={submit} noValidate>
         <label className="field">
           <span className="field__label">카메라 ID</span>
+          {/* 브라우저가 저장된 로그인 정보를 채우지 않게 (lib/deviceFields.ts) */}
           <input
             className="input"
-            name="camera-id"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            maxLength={64}
+            {...CAMERA_ID_INPUT}
             value={cameraId}
             onChange={(e) => setCameraId(e.target.value)}
             disabled={busy}
@@ -106,9 +103,7 @@ function VerifyStep({
           <span className="field__label">기기 비밀번호</span>
           <input
             className="input"
-            type="password"
-            name="device-secret"
-            autoComplete="off"
+            {...DEVICE_SECRET_INPUT}
             value={deviceSecret}
             onChange={(e) => setDeviceSecret(e.target.value)}
             disabled={busy}

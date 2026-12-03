@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { authApi, cameraApi, eventApi, searchApi } from '../api/endpoints';
 import { ROLE_USER, type Camera, type Me } from '../api/types';
+import { AccountMenu } from '../components/AccountMenu';
 import { useToast } from '../components/Toasts';
 import { ErrorState, Spinner } from '../components/ui';
 import { isStatus, errorMessage } from '../lib/errors';
-import { parseProfileRoute } from '../lib/routes';
+import { ACCOUNT_PASSWORD_ROUTE, isAccountRoute, parseProfileRoute } from '../lib/routes';
 import { useSingleFlight } from '../lib/useSingleFlight';
 import { StreamClient, type StreamStatus } from '../realtime/stream';
 import { StreamProvider, useStreamRefresh, useStreamSignal, useStreamStatus } from '../realtime/StreamContext';
+import { AccountPasswordScreen } from './AccountPasswordScreen';
 import { CamerasScreen } from './CamerasScreen';
 import { CandidatesScreen } from './CandidatesScreen';
 import { EventsScreen } from './EventsScreen';
@@ -38,9 +40,9 @@ function isTabRoute(route: string): route is TabRoute {
   return TABS.some((t) => t.route === route);
 }
 
-/** 탭 화면 또는 탭 아래 화면(등록된 사람 상세 `profiles/<id>`). 그 밖의 주소는 후보 화면으로 보낸다. */
+/** 탭 화면, 탭 아래 화면(등록된 사람 상세 `profiles/<id>`), 계정 화면. 그 밖의 주소는 후보 화면으로 보낸다. */
 function isKnownRoute(route: string): boolean {
-  return isTabRoute(route) || parseProfileRoute(route) !== null;
+  return isTabRoute(route) || parseProfileRoute(route) !== null || isAccountRoute(route);
 }
 
 interface Props {
@@ -130,11 +132,12 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
   // 카메라 목록에는 SSE 신호가 없다 → 연결(재연결) 때만 다시 받는다
   useStreamRefresh([], () => void reloadCameras());
 
-  // 처음 들어왔을 때: 카메라가 없으면 카메라 화면으로, 있으면 (주소가 화면이 아닐 때) 후보 화면으로
+  // 처음 들어왔을 때: 카메라가 없으면 카메라 화면으로, 있으면 (주소가 화면이 아닐 때) 후보 화면으로.
+  // 계정 화면(비밀번호 변경)은 카메라와 무관하므로 카메라가 없어도 그대로 둔다
   useEffect(() => {
     if (cameras.status !== 'ready' || guided) return;
     setGuided(true);
-    if (cameras.list.length === 0) navigate('cameras', { replace: true });
+    if (cameras.list.length === 0 && !isAccountRoute(route)) navigate('cameras', { replace: true });
     else if (!isKnownRoute(route)) navigate('candidates', { replace: true });
   }, [cameras, guided, route, navigate]);
 
@@ -271,7 +274,10 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
   const goCameras = () => navigate('cameras');
 
   let content;
-  if (cameras.status === 'error' && !guided) {
+  if (isAccountRoute(route)) {
+    // 카메라와 무관한 계정 화면 — 카메라 목록이 오기 전·실패해도 연다
+    content = <AccountPasswordScreen username={me.username} onDone={() => navigate(hasCameras ? 'candidates' : 'cameras')} />;
+  } else if (cameras.status === 'error' && !guided) {
     content = <ErrorState message={cameras.message} onRetry={() => void reloadCameras()} />;
   } else if (cameras.status === 'loading' || !guided || !active) {
     content = <Spinner />;
@@ -318,12 +324,12 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
         </div>
         <ConnectionStatus />
         <div className="topbar__account">
-          <span className="topbar__user" title={me.username}>
-            {me.username}
-          </span>
-          <button type="button" className="btn btn--ghost btn--small" onClick={logout} disabled={loggingOut} aria-busy={loggingOut || undefined}>
-            로그아웃
-          </button>
+          <AccountMenu
+            username={me.username}
+            passwordHref={`#/${ACCOUNT_PASSWORD_ROUTE}`}
+            onLogout={logout}
+            loggingOut={loggingOut}
+          />
         </div>
       </header>
 

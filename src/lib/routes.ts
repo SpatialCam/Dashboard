@@ -1,7 +1,14 @@
 /*
- * 화면 경로 중 값이 붙는 것 (해시 라우팅 — hashRoute.ts). 지금은 등록된 사람 상세 `#/profiles/<profileId>` 하나.
- * profileId 는 서버가 만든 불투명 id 라 URL 에 두어도 된다(이름·검색어·인증 정보는 두지 않는다 — 보안 6.1).
+ * 탭이 아닌 화면 경로 (해시 라우팅 — hashRoute.ts): 등록된 사람 상세 `#/profiles/<profileId>`, 계정 비밀번호 변경
+ * `#/account/password`. profileId 는 서버가 만든 불투명 id 라 URL 에 두어도 된다(이름·검색어·인증 정보는 두지 않는다 — 보안 6.1).
  */
+
+/** 계정 비밀번호 변경 (헤더의 아이디 메뉴). 카메라가 없는 계정도 연다 — 처음 안내(카메라 화면으로)에서 뺀다. */
+export const ACCOUNT_PASSWORD_ROUTE = 'account/password';
+
+export function isAccountRoute(route: string): boolean {
+  return route === ACCOUNT_PASSWORD_ROUTE;
+}
 
 const PROFILE_PREFIX = 'profiles/';
 /** 서버 GET /api/events?profileId= 의 상한 (넘으면 400). */

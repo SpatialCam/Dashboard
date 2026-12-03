@@ -15,6 +15,10 @@ const KNOWN_DETAILS: Record<string, string> = {
   'password is too long in bytes (emoji etc. count as 4 bytes)': '비밀번호가 너무 깁니다. 이모지 같은 특수 문자를 줄여 주세요.',
   'password must not contain the username': '비밀번호에 아이디를 넣을 수 없습니다.',
   'password is too easy to guess': '비밀번호가 너무 쉽습니다. 짧은 문장처럼 만들어 보세요.',
+  // 계정 비밀번호 변경 (POST /api/auth/password, 12-03). "current password is incorrect" 는 화면이 따로 문구를 둔다(passwordChange.ts)
+  'current password is required': '현재 비밀번호를 입력해 주세요.',
+  'new password must be different from the current password': '지금 쓰는 비밀번호와 다른 비밀번호로 정해 주세요.',
+  'request body is not valid JSON of the expected shape': '요청을 처리하지 못했습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.',
   'reset token is invalid or expired': '재설정 시간이 지났거나 이미 사용된 요청입니다. 비밀번호 찾기를 처음부터 다시 해 주세요.',
   'invalid camera id or device secret': '카메라 ID 또는 기기 비밀번호가 올바르지 않습니다.',
   "cameraId must be 1-64 characters of letters, digits, '.', '_', ':' or '-'": '카메라 ID 형식이 올바르지 않습니다 (영문·숫자·. _ : - 1~64자).',

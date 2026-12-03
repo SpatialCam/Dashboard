@@ -30,6 +30,19 @@ export const authApi = {
       redirectOn401: false,
     }),
 
+  /**
+   * 로그인한 계정의 비밀번호 변경 (서버 안 A, 12-03). 200 + 새 인증 쿠키(Set-Cookie) — 이 세션은 유지되고 다른 기기의
+   * 세션만 끊긴다. 본문(login 과 같은 모양, 토큰)은 읽지 않는다(보안 6.1). CSRF 헤더는 send() 가 붙인다(XSRF 쿠키는 그대로).
+   * 현재 비밀번호 틀림 = 400, 시도 제한 = login 과 공유하는 429(5번 틀리면 로그인도 잠김), 409 = 다른 창의 변경이 먼저 끝남.
+   * 401 은 세션 만료·무효라 그대로 로그인 화면으로.
+   */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<void>('/api/auth/password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+      discardBody: true,
+    }),
+
   passwordReset: (resetToken: string, newPassword: string) =>
     request<void>('/api/auth/password-reset', {
       method: 'POST',

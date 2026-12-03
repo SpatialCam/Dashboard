@@ -419,7 +419,8 @@ input {
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 10;
+  /* 탭 줄(.tabs, 10 — 넓은 화면에서는 헤더 바로 아래)보다 위: 아이디 메뉴 목록이 탭 줄에 가려지지 않게 */
+  z-index: 15;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -443,13 +444,112 @@ input {
   min-width: 0;
 }
 
-.topbar__user {
+/* 헤더의 아이디 메뉴 (disclosure — components/AccountMenu.tsx) */
+.account-menu {
+  position: relative;
+  min-width: 0;
+}
+
+.account-menu__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.account-menu__button:hover,
+.account-menu__button[aria-expanded='true'] {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.account-menu__button:focus-visible,
+.account-menu__item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.account-menu__name {
   max-width: 10ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.account-menu__caret {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.account-menu__button[aria-expanded='true'] .account-menu__caret {
+  transform: rotate(180deg);
+}
+
+.account-menu__list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 160px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.account-menu__list[hidden] {
+  display: none;
+}
+
+.account-menu__item {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.95rem;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account-menu__item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.account-menu__item:disabled {
   color: var(--text-muted);
-  font-size: 0.9rem;
+  cursor: default;
+}
+
+.form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
 }
 
 .conn {
@@ -609,7 +709,7 @@ input {
     padding: 24px 24px 48px;
   }
 
-  .topbar__user {
+  .account-menu__name {
     max-width: 20ch;
   }
 }

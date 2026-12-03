@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { profileApi, unknownApi } from '../api/endpoints';
 import type { Profile, Unknown } from '../api/types';
+import { CandidateScene } from '../components/CandidateScene';
 import { Dialog } from '../components/Dialog';
 import { PhotoDialog } from '../components/PhotoDialog';
 import { SignedImage } from '../components/SignedImage';
@@ -225,6 +226,7 @@ function Candidates() {
           title={`후보 사진 · ${formatDateTime(viewed.detectedAt)}`}
           photoUrl={viewed.snapshotUrl}
           photoAlt={`감지된 사람 ${shortLocalId(viewed.localId)}`}
+          scene={<CandidateScene key={viewed.eventId} eventId={viewed.eventId} />}
           onClose={() => setViewing(null)}
           onExpired={unknowns.reloadSoon}
         />
@@ -349,7 +351,7 @@ function CandidateCard({
               className="btn btn--ghost btn--small btn--block"
               onClick={() => onSelectWithSimilar(similar)}
             >
-              비슷한 후보 {similar.length}개 함께 선택
+              비슷한 후보 선택
             </button>
           ) : null}
         </div>

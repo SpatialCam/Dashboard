@@ -48,6 +48,33 @@ export interface Unknown {
   suggestion: Suggestion | null;
 }
 
+/** 이미지 안의 위치, 이미지 크기 기준 0–1 정규화 (x·y = 왼쪽 위). */
+export interface NormalizedBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * GET /api/unknowns/{eventId}/frame — CandidateFrameService.CandidateFrame (서버 A-2). 그 후보와 같은 사람이 찍힌 이벤트의
+ * 대표 프레임과 그 사람 위치. 남의 것·없음·지워진 후보·대표 프레임 없음은 404(구분 없음).
+ */
+export interface CandidateFrame {
+  /** 대표 프레임 10분 서명 링크. 서명 실패면 null */
+  keyframeUrl: string | null;
+  sourceEventId: string;
+  /**
+   * 그 이벤트 시각 − 감지 시각(초). 화면에 내보내지 않는다 — 엣지가 이벤트 시각을 앞당겨 실제 프레임 시각과 최대 3.5 s
+   * 어긋날 수 있다(12-03).
+   */
+  offsetSec: number;
+  /** 그 사람 위치(대표 프레임 기준). 모르면 null → 박스 없이 */
+  box: NormalizedBox | null;
+  /** track = 같은 track(같은 사람 확실), local-id = 같은 로컬 id 를 as-of 로 이음(추정) */
+  match: 'track' | 'local-id';
+}
+
 /** /api/profiles — ProfileController.ProfileView. version 은 엣지 동기화용 내부 값. */
 export interface Profile {
   profileId: string;

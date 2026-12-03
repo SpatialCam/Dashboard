@@ -1,8 +1,8 @@
 // 후보 화면·이벤트 카드 순수 함수 테스트. 실행: npm run test (node:test + Node 내장 TS type stripping, Node 22.18 이상)
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import type { Suggestion, Unknown } from '../src/api/types.ts';
-import { pickSimilar, shortLocalId, similarGroups } from '../src/lib/candidates.ts';
+import type { NormalizedBox, Suggestion, Unknown } from '../src/api/types.ts';
+import { pickSimilar, sceneBox, sceneCaption, shortLocalId, similarGroups } from '../src/lib/candidates.ts';
 import { isPhotoOnly, subjectLabel } from '../src/lib/eventKinds.ts';
 
 function unknown(eventId: string, localId: string, detectedAt: string, extra: Partial<Unknown> = {}): Unknown {
@@ -175,6 +175,36 @@ describe('pickSimilar — 구 서버(targetEventId 없음) fallback: 서버 as-o
     const broken = unknown('broken', 'unknown-0', '???');
     const ok = unknown('ok', 'unknown-0', '2026-12-01T05:00:00Z');
     assert.equal(ids(pickSimilar(u, [broken, ok, u])), 'ok');
+  });
+});
+
+describe('sceneBox / sceneCaption — 장면 전체 (서버 A-2)', () => {
+  test('정상 박스는 그대로', () => {
+    assert.deepEqual(sceneBox({ x: 0.1, y: 0.2, w: 0.3, h: 0.5 }), { x: 0.1, y: 0.2, w: 0.3, h: 0.5 });
+  });
+
+  test('그림 밖으로 살짝 넘치면 안으로 자른다', () => {
+    const b = sceneBox({ x: -0.1, y: 0.5, w: 0.4, h: 0.7 });
+    const r = (v: number | undefined) => (v === undefined ? null : Math.round(v * 1e6) / 1e6);
+    assert.deepEqual([r(b?.x), r(b?.y), r(b?.w), r(b?.h)], [0, 0.5, 0.3, 0.5]);
+  });
+
+  test('없음·크기 0·그림 밖·숫자 아님은 null (박스 없이 장면만)', () => {
+    const bad = [
+      null,
+      undefined,
+      { x: 0.1, y: 0.1, w: 0, h: 0.2 },
+      { x: 1.2, y: 0.1, w: 0.2, h: 0.2 },
+      { x: Number.NaN, y: 0.1, w: 0.2, h: 0.2 },
+      { x: '0.1', y: 0.1, w: 0.2, h: 0.2 } as unknown as NormalizedBox,
+    ];
+    for (const box of bad) assert.equal(sceneBox(box), null);
+  });
+
+  test('문구에 시각이 없고, local-id 는 추정으로 약하게', () => {
+    assert.equal(sceneCaption('track'), '장면 전체');
+    assert.equal(sceneCaption('local-id'), '장면 전체 · 같은 사람으로 추정');
+    for (const m of ['track', 'local-id'] as const) assert.equal(/\d/.test(sceneCaption(m)), false);
   });
 });
 

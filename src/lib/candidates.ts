@@ -1,7 +1,7 @@
-import type { Unknown } from '../api/types';
+import type { CandidateFrame, NormalizedBox, Unknown } from '../api/types';
 
 /*
- * 후보 화면의 "비슷한 후보 함께 선택" 대상 고르기. pickSimilar = 제안 하나가 가리키는 후보(단방향),
+ * 후보 화면의 "비슷한 후보 선택" 버튼의 대상 고르기. pickSimilar = 제안 하나가 가리키는 후보(단방향),
  * similarGroups = 화면이 쓰는 양방향 이웃 묶음.
  *
  * 엣지는 재시작하면 로컬 id(unknown-0 …)를 처음부터 다시 붙인다 → 같은 카메라에 같은 localId 의 서로 다른 사람이
@@ -53,7 +53,7 @@ export function pickSimilar(u: Unknown, list: readonly Unknown[]): Unknown | nul
 }
 
 /**
- * 후보마다 "비슷한 후보 함께 선택" 으로 같이 고를 후보들 (eventId → 목록 순서의 후보 배열, 자기 자신 제외).
+ * 후보마다 "비슷한 후보 선택" 버튼으로 같이 고를 후보들 (eventId → 목록 순서의 후보 배열, 자기 자신 제외).
  *
  * 제안은 단방향이다: 엣지는 새 후보를 그때 자기 갤러리(먼저 생긴 사람들)와만 비교하므로 pickSimilar 는 항상 더 오래된
  * 후보를 가리킨다. 그것만 쓰면 오래된 A 에서 눌렀을 때 A 를 가리키는 나중 후보 B 가 빠진다(12-03 사용자 제보). 그래서
@@ -101,7 +101,37 @@ function pickByAsOf(u: Unknown, localId: string, list: readonly Unknown[]): Unkn
   return best && best.eventId !== u.eventId ? best : null;
 }
 
-const RANDOM_LOCAL_ID = /^unknown-([0-9a-f]{16})$/i;
+/**
+ * 장면 위에 그릴 박스 (서버 A-2 box, 0–1). 서버가 이미 자르고 반올림하지만, 응답을 그대로 믿지 않고 숫자가 아니거나 크기가
+ * 없거나 그림 밖이면 null(박스 없이 장면만), 살짝 넘치면 그림 안으로 자른다.
+ */
+export function sceneBox(box: NormalizedBox | null | undefined): NormalizedBox | null {
+  if (!box) return null;
+  const { x, y, w, h } = box;
+  if (![x, y, w, h].every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+  const x0 = Math.max(0, x);
+  const y0 = Math.max(0, y);
+  const x1 = Math.min(1, x + w);
+  const y1 = Math.min(1, y + h);
+  if (x1 <= x0 || y1 <= y0) return null;
+  // 넘친 축만 다시 계산한다 — 안 넘친 값은 그대로 둬 부동소수 잡음(0.30000000000000004)을 만들지 않는다
+  return {
+    x: x0,
+    y: y0,
+    w: x0 === x && x1 === x + w ? w : x1 - x0,
+    h: y0 === y && y1 === y + h ? h : y1 - y0,
+  };
+}
+
+/**
+ * 장면 아래 문구. 시각(offsetSec)은 쓰지 않는다 — 엣지가 이벤트 시각을 앞당겨 실제 프레임과 최대 3.5 s 어긋날 수 있다(12-03).
+ * local-id 는 같은 track 이 아니라 같은 로컬 id 를 이은 것이라 "추정" 으로 약하게 말한다.
+ */
+export function sceneCaption(match: CandidateFrame['match']): string {
+  return match === 'track' ? '장면 전체' : '장면 전체 · 같은 사람으로 추정';
+}
+
+const RANDOM_LOCAL_ID =/^unknown-([0-9a-f]{16})$/i;
 
 /**
  * 화면 표시용 로컬 id. 새 엣지는 unknown-<16 hex>(64비트 무작위)라 길다 → 앞 6자리로 줄인다(unknown-3f9a0c).

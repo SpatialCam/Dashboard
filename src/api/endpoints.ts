@@ -1,5 +1,5 @@
 import { request, requestWithStatus } from './client';
-import type { Camera, FeedEvent, Me, Profile, RecoveryResult, SearchResult, Unknown } from './types';
+import type { Camera, CandidateFrame, FeedEvent, Me, Profile, RecoveryResult, SearchResult, Unknown } from './types';
 
 /** 계정 (/api/auth/*). login·signup·recovery·password-reset 은 공개 경로라 401 이 "로그인 만료" 가 아니다. */
 export const authApi = {
@@ -55,6 +55,10 @@ export const cameraApi = {
 /** 후보 (/api/unknowns, USER) — 아직 이름이 없는 사람, 최근 감지 순. */
 export const unknownApi = {
   list: (limit: number, signal?: AbortSignal) => request<Unknown[]>(`/api/unknowns?limit=${limit}`, { signal }),
+
+  /** 후보의 전체 장면 (서버 A-2). 크게 보기를 열 때만 부른다. 404 = 장면 없음. */
+  frame: (eventId: string, signal?: AbortSignal) =>
+    request<CandidateFrame>(`/api/unknowns/${encodeURIComponent(eventId)}/frame`, { signal }),
 };
 
 /** 등록된 사람 (/api/profiles, USER). 남의 것·없는 것은 404 로 구분 없이 온다. */

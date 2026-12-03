@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 /**
  * 해시 라우팅 (`/#/cameras`). 서버에 SPA fallback 을 요구하지 않는다.
- * 해시에는 화면 이름만 둔다 — 토큰·비밀값 등 인증 정보는 절대 URL 에 넣지 않는다 (보안 6.1).
+ * 해시에는 화면 이름(과 서버가 만든 불투명 id — 등록된 사람 상세 `profiles/<id>`, routes.ts)만 둔다 — 토큰·비밀값 등 인증
+ * 정보, 이름·검색어는 절대 URL 에 넣지 않는다 (보안 6.1).
  */
 
 function readRoute(): string {

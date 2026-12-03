@@ -4,6 +4,7 @@ import { ROLE_USER, type Camera, type Me } from '../api/types';
 import { useToast } from '../components/Toasts';
 import { ErrorState, Spinner } from '../components/ui';
 import { isStatus, errorMessage } from '../lib/errors';
+import { parseProfileRoute } from '../lib/routes';
 import { useSingleFlight } from '../lib/useSingleFlight';
 import { StreamClient, type StreamStatus } from '../realtime/stream';
 import { StreamProvider, useStreamRefresh, useStreamSignal, useStreamStatus } from '../realtime/StreamContext';
@@ -11,6 +12,7 @@ import { CamerasScreen } from './CamerasScreen';
 import { CandidatesScreen } from './CandidatesScreen';
 import { EventsScreen } from './EventsScreen';
 import { ProfilesScreen } from './ProfilesScreen';
+import { ProfileDetailScreen } from './ProfileDetailScreen';
 import { EMPTY_SEARCH, SearchScreen, type SearchMemory } from './SearchScreen';
 
 export type CamerasState =
@@ -34,6 +36,11 @@ const NEW_PEOPLE_WINDOW_MS = 2000;
 
 function isTabRoute(route: string): route is TabRoute {
   return TABS.some((t) => t.route === route);
+}
+
+/** 탭 화면 또는 탭 아래 화면(등록된 사람 상세 `profiles/<id>`). 그 밖의 주소는 후보 화면으로 보낸다. */
+function isKnownRoute(route: string): boolean {
+  return isTabRoute(route) || parseProfileRoute(route) !== null;
 }
 
 interface Props {
@@ -128,11 +135,11 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     if (cameras.status !== 'ready' || guided) return;
     setGuided(true);
     if (cameras.list.length === 0) navigate('cameras', { replace: true });
-    else if (!isTabRoute(route)) navigate('candidates', { replace: true });
+    else if (!isKnownRoute(route)) navigate('candidates', { replace: true });
   }, [cameras, guided, route, navigate]);
 
   useEffect(() => {
-    if (guided && !isTabRoute(route)) navigate('candidates', { replace: true });
+    if (guided && !isKnownRoute(route)) navigate('candidates', { replace: true });
   }, [guided, route, navigate]);
 
   // ---- 검색 탭: 서버가 검색을 켰을 때만 보인다 (GET /api/search/status 의 enabled) ----
@@ -256,7 +263,9 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     void runLogout(onLogout);
   }
 
-  const active: TabRoute | null = isTabRoute(route) ? route : null;
+  // 등록된 사람 상세는 "등록된 사람" 탭 아래 화면 — 탭 표시는 그 탭에 둔다
+  const profileDetailId = parseProfileRoute(route);
+  const active: TabRoute | null = isTabRoute(route) ? route : profileDetailId !== null ? 'profiles' : null;
   const visibleTabs = TABS.filter((t) => t.route !== 'search' || searchState === 'enabled');
   const hasCameras = cameras.status === 'ready' && cameras.list.length > 0;
   const goCameras = () => navigate('cameras');
@@ -270,6 +279,17 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     content = <CamerasScreen cameras={cameras} reload={reloadCameras} />;
   } else if (active === 'candidates') {
     content = <CandidatesScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
+  } else if (active === 'profiles' && profileDetailId !== null) {
+    content = (
+      <ProfileDetailScreen
+        // 다른 사람으로 바로 옮겨 가도 이전 사람의 목록·순번이 남지 않게 새로 마운트한다
+        key={profileDetailId}
+        profileId={profileDetailId}
+        hasCameras={hasCameras}
+        onGoCameras={goCameras}
+        onBack={() => navigate('profiles')}
+      />
+    );
   } else if (active === 'profiles') {
     content = <ProfilesScreen hasCameras={hasCameras} onGoCameras={goCameras} />;
   } else if (active === 'search') {

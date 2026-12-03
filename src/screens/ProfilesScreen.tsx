@@ -6,6 +6,7 @@ import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
 import { formatDateTime } from '../lib/format';
+import { profileRoute } from '../lib/routes';
 import { useResource } from '../lib/useResource';
 import { useSingleFlight } from '../lib/useSingleFlight';
 import { useStreamRefresh } from '../realtime/StreamContext';
@@ -72,14 +73,23 @@ function Profiles() {
         <ul className="list">
           {profiles.state.data.map((p) => (
             <li key={p.profileId} className="list__item person">
-              <SignedImage url={p.snapshotUrl} alt={p.name} className="person__thumb" onExpired={profiles.reloadSoon} />
-              <span className="person__body">
-                <span className="person__name">{p.name}</span>
-                <span className="person__meta">
-                  후보 {p.localIds.length}개 · <span className="mono">{p.cameraId}</span>
+              {/* 사진·이름을 누르면 그 사람이 나온 이벤트 (상세 화면). 이름 변경·삭제 버튼은 링크 밖에 둔다 */}
+              <a className="person__link" href={`#/${profileRoute(p.profileId)}`}>
+                <SignedImage url={p.snapshotUrl} alt={`${p.name} 사진`} className="person__thumb" onExpired={profiles.reloadSoon} />
+                <span className="person__body">
+                  <span className="person__name">{p.name}</span>
+                  <span className="person__meta">
+                    후보 {p.localIds.length}개 · <span className="mono">{p.cameraId}</span>
+                  </span>
+                  <span className="person__meta">등록 {formatDateTime(p.createdAt)}</span>
+                  <span className="person__more">
+                    나온 이벤트 보기
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m9 18 6-6-6-6" />
+                    </svg>
+                  </span>
                 </span>
-                <span className="person__meta">등록 {formatDateTime(p.createdAt)}</span>
-              </span>
+              </a>
               <span className="person__actions">
                 <button
                   type="button"

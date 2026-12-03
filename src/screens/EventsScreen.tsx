@@ -5,7 +5,7 @@ import { EventCard } from '../components/EventCard';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
-import { replaceEvent } from '../lib/eventKinds';
+import { eventTime, mergeEvents, replaceEvent } from '../lib/eventKinds';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
 import { TagEditDialog } from './TagEditDialog';
@@ -15,18 +15,6 @@ const PAGE = 50;
 const MAX_REFRESH = 200;
 /** seen 한 번에 보내는 id 최대 개수 (서버 MAX_SEEN_IDS). */
 const MAX_SEEN_IDS = 200;
-
-function time(e: FeedEvent): number {
-  const t = Date.parse(e.occurredAt);
-  return Number.isNaN(t) ? 0 : t;
-}
-
-/** 두 목록을 합쳐 eventId 로 중복 제거, 최신순 정렬. 같은 id 는 앞 목록(더 새로 받은 쪽)을 쓴다. */
-function merge(fresh: FeedEvent[], older: FeedEvent[]): FeedEvent[] {
-  const seen = new Set(fresh.map((e) => e.eventId));
-  const out = fresh.concat(older.filter((e) => !seen.has(e.eventId)));
-  return out.sort((a, b) => time(b) - time(a));
-}
 
 type FeedState =
   | { status: 'loading' }
@@ -85,8 +73,8 @@ function Feed({ onSeen }: { onSeen: () => void }) {
       let items = page;
       let hasMore = full;
       if (full && lastOfPage && loaded.length > page.length) {
-        const last = time(lastOfPage);
-        items = merge(page, loaded.filter((e) => time(e) < last));
+        const last = eventTime(lastOfPage);
+        items = mergeEvents(page, loaded.filter((e) => eventTime(e) < last));
         hasMore = hasMoreRef.current;
       }
       setFeed({ status: 'ready', items, hasMore, refreshError: null });
@@ -124,7 +112,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     try {
       const more = await eventApi.list(PAGE, oldest.occurredAt);
       setFeed((prev) =>
-        prev.status === 'ready' ? { ...prev, items: merge(prev.items, more), hasMore: more.length === PAGE } : prev,
+        prev.status === 'ready' ? { ...prev, items: mergeEvents(prev.items, more), hasMore: more.length === PAGE } : prev,
       );
     } catch (err) {
       if (!isStatus(err, 401)) setMoreError(errorMessage(err));

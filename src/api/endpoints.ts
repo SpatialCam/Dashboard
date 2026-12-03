@@ -98,6 +98,17 @@ export const eventApi = {
     return request<FeedEvent[]>(`/api/events?${query.toString()}`, { signal });
   },
 
+  /**
+   * 그 사람이 나온 이벤트 (GET /api/events?profileId=, 서버 12-03). 피드와 같은 모양·정렬·before. 주체·동반 모두(구분 없음),
+   * 체류·넘어짐·이동만(처음 보는 사람 제외), 이름은 발생 시각 기준(as-of)이라 등록 전 이벤트도 들어 있다.
+   * 404 = 남의 것·없음·삭제된 사람, 400 = 빈 id·64자 초과.
+   */
+  listByProfile: (profileId: string, limit: number, before: string | null, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ profileId, limit: String(limit) });
+    if (before) query.set('before', before);
+    return request<FeedEvent[]>(`/api/events?${query.toString()}`, { signal });
+  },
+
   unreadCount: (signal?: AbortSignal) => request<{ count: number }>('/api/events/unread-count', { signal }),
 
   /**

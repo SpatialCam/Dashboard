@@ -105,6 +105,22 @@ export function replaceEvent<T extends FeedEvent>(items: readonly T[], updated: 
   return items.map((x) => (x.eventId === updated.eventId ? { ...x, ...updated } : x));
 }
 
+/** 발생 시각(ms). 읽을 수 없으면 0 — 정렬에서 맨 뒤로 간다. */
+export function eventTime(e: Pick<FeedEvent, 'occurredAt'>): number {
+  const t = Date.parse(e.occurredAt);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * 두 목록을 합쳐 eventId 로 중복 제거, 최신순 정렬 (피드·사람별 목록의 재조회·더 보기). 같은 id 는 앞 목록(더 새로 받은
+ * 쪽)을 쓴다.
+ */
+export function mergeEvents(fresh: readonly FeedEvent[], older: readonly FeedEvent[]): FeedEvent[] {
+  const seen = new Set(fresh.map((e) => e.eventId));
+  const out = fresh.concat(older.filter((e) => !seen.has(e.eventId)));
+  return out.sort((a, b) => eventTime(b) - eventTime(a));
+}
+
 /** 404(지워짐·접근 불가) — 그 항목을 뺀다 (자동으로 다시 검색하지 않는 검색 결과용). */
 export function removeEvent<T extends FeedEvent>(items: readonly T[], eventId: string): T[] {
   return items.filter((x) => x.eventId !== eventId);

@@ -1,3 +1,4 @@
+import { setCursor } from '../lib/eventKinds';
 import { request, requestWithStatus } from './client';
 import type { Camera, CandidateFrame, FeedEvent, PageCursor, Me, Profile, RecoveryResult, SearchResult, Unknown } from './types';
 
@@ -106,13 +107,6 @@ export const searchApi = {
    */
   status: (signal?: AbortSignal) => request<{ enabled: boolean }>('/api/search/status', { signal }),
 };
-
-/** 다음 페이지 위치를 쿼리에 싣는다 — before·beforeId 를 함께, 아니면 둘 다 뺀다(beforeId 만은 서버 400). */
-function setCursor(query: URLSearchParams, cursor: PageCursor | null): void {
-  if (!cursor || !cursor.before || !cursor.beforeId) return;
-  query.set('before', cursor.before);
-  query.set('beforeId', cursor.beforeId);
-}
 
 /**
  * 이벤트 피드 (/api/events, USER). 최신순(서버 wall_time desc, event_id desc). 더 보기는 마지막 항목의

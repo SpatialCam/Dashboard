@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { FeedEvent } from '../src/api/types.ts';
-import { eventTime, mergeAfterPage, mergeEvents, nextPageCursor } from '../src/lib/eventKinds.ts';
+import { eventTime, mergeAfterPage, mergeEvents, nextPageCursor, setCursor } from '../src/lib/eventKinds.ts';
 import { MAX_PROFILE_ID_LENGTH, parseProfileRoute, profileRoute } from '../src/lib/routes.ts';
 
 describe('parseProfileRoute / profileRoute', () => {
@@ -111,5 +111,33 @@ describe('복합 cursor (서버 7f42860: before + beforeId)', () => {
       mergeAfterPage(page, loaded).map((e) => e.eventId),
       ['p1', 'o'],
     );
+  });
+});
+
+describe('setCursor — before·beforeId 는 둘 다 있거나 둘 다 없음 (서버: beforeId 만·빈 값은 400)', () => {
+  const keys = (cursor: Parameters<typeof setCursor>[1]) => {
+    const q = new URLSearchParams({ limit: '50' });
+    setCursor(q, cursor);
+    return [q.get('before'), q.get('beforeId')];
+  };
+
+  test('둘 다 있으면 둘 다 싣는다(값은 그대로)', () => {
+    assert.deepEqual(keys({ before: '2026-12-04T01:00:00.123Z', beforeId: 'ev-1' }), ['2026-12-04T01:00:00.123Z', 'ev-1']);
+  });
+
+  test('cursor 없음·한쪽 빈 값·공백만 있으면 둘 다 뺀다', () => {
+    for (const cursor of [
+      null,
+      { before: '2026-12-04T01:00:00Z', beforeId: '' },
+      { before: '2026-12-04T01:00:00Z', beforeId: '   ' },
+      { before: '', beforeId: 'ev-1' },
+      { before: ' \t', beforeId: 'ev-1' },
+    ]) {
+      assert.deepEqual(keys(cursor), [null, null], JSON.stringify(cursor));
+    }
+  });
+
+  test('nextPageCursor 도 공백만 있는 id 는 null', () => {
+    assert.equal(nextPageCursor([ev('  ', '2026-12-04T01:00:00Z')]), null);
   });
 });

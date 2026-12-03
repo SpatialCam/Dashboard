@@ -132,8 +132,23 @@ export function mergeEvents(fresh: readonly FeedEvent[], older: readonly FeedEve
  */
 export function nextPageCursor(items: readonly Pick<FeedEvent, 'occurredAt' | 'eventId'>[]): PageCursor | null {
   const last = items[items.length - 1];
-  if (!last || !last.occurredAt || !last.eventId) return null;
+  if (!last || isBlank(last.occurredAt) || isBlank(last.eventId)) return null;
   return { before: last.occurredAt, beforeId: last.eventId };
+}
+
+function isBlank(value: string | null | undefined): boolean {
+  return !value || value.trim() === '';
+}
+
+/**
+ * 다음 페이지 위치를 쿼리에 싣는다(eventApi.list·listByProfile). **둘 다 싣거나 둘 다 빼거나** — 서버는 beforeId 만·빈 값을
+ * 400 으로 거절한다(7f42860). 공백만 있는 값도 빈 값으로 보고 둘 다 뺀다(검토 12-04). 값은 받은 그대로 보낸다(앞뒤 공백을
+ * 깎으면 서버의 id 와 달라질 수 있음).
+ */
+export function setCursor(query: URLSearchParams, cursor: PageCursor | null): void {
+  if (!cursor || isBlank(cursor.before) || isBlank(cursor.beforeId)) return;
+  query.set('before', cursor.before);
+  query.set('beforeId', cursor.beforeId);
 }
 
 /**

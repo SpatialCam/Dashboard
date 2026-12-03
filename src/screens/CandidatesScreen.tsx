@@ -6,7 +6,7 @@ import { PhotoDialog } from '../components/PhotoDialog';
 import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
-import { pickSimilar, shortLocalId } from '../lib/candidates';
+import { shortLocalId, similarGroups } from '../lib/candidates';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
 import { useSingleFlight } from '../lib/useSingleFlight';
@@ -65,6 +65,9 @@ function Candidates() {
 
   const list = unknowns.state.status === 'ready' ? unknowns.state.data : null;
   const byId = useMemo(() => new Map((list ?? []).map((u) => [u.eventId, u])), [list]);
+  // 같은 localId 가 여러 사람에게 있을 수 있다(옛 엣지는 재시작마다 번호 재사용) → localId 만으로 찾지 않고 서버가 고른
+  // 행(targetEventId, 구 서버면 같은 as-of 규칙)을 쓰고, 그 연결을 양방향 이웃으로 묶는다 (lib/candidates.ts)
+  const groups = useMemo(() => similarGroups(list ?? []), [list]);
   // 그사이 이름이 붙어 목록에서 빠지면 undefined → 대화상자가 닫힌다
   const viewed = viewing !== null ? byId.get(viewing) : undefined;
 
@@ -92,15 +95,17 @@ function Candidates() {
     }
   }
 
-  /** "다른 후보와 비슷함" → 그 후보와 함께 선택 (같은 사람의 파편을 한 번에 묶기). */
-  function selectWithSimilar(u: Unknown, similar: Unknown) {
-    setSelected((prev) => {
-      const next = [...prev];
-      for (const id of [u.eventId, similar.eventId]) {
-        if (!next.includes(id) && next.length < MAX_SELECTION) next.push(id);
-      }
-      return next;
-    });
+  /** "다른 후보와 비슷함" → 그 후보들과 함께 선택 (같은 사람의 파편을 한 번에 묶기). */
+  function selectWithSimilar(u: Unknown, similar: readonly Unknown[]) {
+    const next = [...selected];
+    let skipped = false;
+    for (const id of [u.eventId, ...similar.map((c) => c.eventId)]) {
+      if (next.includes(id)) continue;
+      if (next.length < MAX_SELECTION) next.push(id);
+      else skipped = true;
+    }
+    setSelected(next);
+    if (skipped) toast.push(`한 번에 최대 ${MAX_SELECTION}개까지 선택할 수 있습니다.`, 'error');
   }
 
   async function attachOne(u: Unknown, profileId: string, name: string): Promise<void> {
@@ -158,9 +163,8 @@ function Candidates() {
                 : s.localId
                   ? { profileId: s.profileId, name: null }
                   : null;
-            // 같은 localId 가 여러 사람에게 있을 수 있다(옛 엣지는 재시작마다 번호 재사용) → localId 만으로 찾지 않고
-            // 서버가 고른 행(targetEventId, 구 서버면 같은 as-of 규칙)을 쓴다. 정할 수 없으면 버튼을 숨긴다 (lib/candidates.ts)
-            const similar = pickSimilar(u, data) ?? undefined;
+            // u 가 가리키는 후보 + u 를 가리키는 후보. 비어 있으면 버튼을 숨긴다 (lib/candidates.ts similarGroups)
+            const similar = groups.get(u.eventId) ?? [];
             return (
               <CandidateCard
                 key={u.eventId}
@@ -259,9 +263,10 @@ interface CardProps {
   selected: boolean;
   /** 다른 카메라의 후보가 이미 선택돼 있어 함께 묶을 수 없음 */
   blocked: boolean;
-  similar: Unknown | undefined;
+  /** 함께 선택할 비슷한 후보들 (양방향 이웃, 자기 자신 제외). 빈 배열이면 버튼 없음 */
+  similar: readonly Unknown[];
   onToggle: () => void;
-  onSelectWithSimilar: (similar: Unknown) => void;
+  onSelectWithSimilar: (similar: readonly Unknown[]) => void;
   onAttach: (profileId: string, name: string) => Promise<void>;
   onExpired: () => void;
   /** 사진 크게 보기 */
@@ -317,9 +322,10 @@ function CandidateCard({
           </svg>
         </button>
       ) : null}
-      {s ? (
+      {/* 자기 제안이 없어도 나중 후보가 이 후보를 가리키면(가장 오래된 후보) "비슷함" 과 버튼을 보인다 */}
+      {s || similar.length > 0 ? (
         <div className="cand__suggest">
-          {s.name ? (
+          {s?.name ? (
             <>
               <span className="cand__suggest-text">
                 혹시 <strong>{s.name}</strong>?
@@ -335,19 +341,17 @@ function CandidateCard({
               </button>
             </>
           ) : (
-            <>
-              <span className="cand__suggest-text muted">다른 후보와 비슷합니다</span>
-              {similar && !blocked ? (
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--small btn--block"
-                  onClick={() => onSelectWithSimilar(similar)}
-                >
-                  비슷한 후보 함께 선택
-                </button>
-              ) : null}
-            </>
+            <span className="cand__suggest-text muted">다른 후보와 비슷합니다</span>
           )}
+          {similar.length > 0 && !blocked ? (
+            <button
+              type="button"
+              className="btn btn--ghost btn--small btn--block"
+              onClick={() => onSelectWithSimilar(similar)}
+            >
+              비슷한 후보 {similar.length}개 함께 선택
+            </button>
+          ) : null}
         </div>
       ) : null}
     </li>

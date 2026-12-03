@@ -1,7 +1,8 @@
 import type { Unknown } from '../api/types';
 
 /*
- * 후보 화면의 "비슷한 후보 함께 선택" 대상 고르기.
+ * 후보 화면의 "비슷한 후보 함께 선택" 대상 고르기. pickSimilar = 제안 하나가 가리키는 후보(단방향),
+ * similarGroups = 화면이 쓰는 양방향 이웃 묶음.
  *
  * 엣지는 재시작하면 로컬 id(unknown-0 …)를 처음부터 다시 붙인다 → 같은 카메라에 같은 localId 의 서로 다른 사람이
  * 여러 명 있을 수 있다. 그래서 localId 만으로 찾으면 엉뚱한 사람이 고를 수 있다.
@@ -49,6 +50,34 @@ export function pickSimilar(u: Unknown, list: readonly Unknown[]): Unknown | nul
     return target && target.cameraId === u.cameraId ? target : null;
   }
   return pickByAsOf(u, s.localId, list);
+}
+
+/**
+ * 후보마다 "비슷한 후보 함께 선택" 으로 같이 고를 후보들 (eventId → 목록 순서의 후보 배열, 자기 자신 제외).
+ *
+ * 제안은 단방향이다: 엣지는 새 후보를 그때 자기 갤러리(먼저 생긴 사람들)와만 비교하므로 pickSimilar 는 항상 더 오래된
+ * 후보를 가리킨다. 그것만 쓰면 오래된 A 에서 눌렀을 때 A 를 가리키는 나중 후보 B 가 빠진다(12-03 사용자 제보). 그래서
+ * 바로 이웃만 양방향으로 묶는다(사용자 결정 12-03 (가)): u 가 가리키는 후보 + u 를 가리키는 후보(같은 카메라 — pickSimilar
+ * 가 이미 보장). 사슬을 더 따라가지 않는다 — 이 점수들은 엣지가 "같은 사람" 으로 보지 않은 값이라 건너 건너 가면 다른 사람이
+ * 섞이기 쉽다.
+ *
+ * u 를 가리키는 후보는 u 보다 나중에 감지된 미할당 후보라, u 가 목록(최신 미할당 N개) 안에 있으면 그것들도 목록 안에 있다.
+ * pickSimilar 를 후보마다 한 번씩만 부른다 (화면이 카드마다 다시 계산하지 않게).
+ */
+export function similarGroups(list: readonly Unknown[]): Map<string, Unknown[]> {
+  const linked = new Map<string, Set<string>>(list.map((u) => [u.eventId, new Set<string>()]));
+  for (const u of list) {
+    const target = pickSimilar(u, list);
+    if (!target) continue;
+    linked.get(u.eventId)?.add(target.eventId);
+    linked.get(target.eventId)?.add(u.eventId);
+  }
+  const groups = new Map<string, Unknown[]>();
+  for (const u of list) {
+    const ids = linked.get(u.eventId);
+    groups.set(u.eventId, ids && ids.size > 0 ? list.filter((c) => ids.has(c.eventId)) : []);
+  }
+  return groups;
 }
 
 /** 구 서버 fallback: 서버 LocalIdResolution 과 같은 규칙으로 직접 고른다. */

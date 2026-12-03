@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Suggestion, Unknown } from '../src/api/types.ts';
-import { pickSimilar, shortLocalId } from '../src/lib/candidates.ts';
+import { pickSimilar, shortLocalId, similarGroups } from '../src/lib/candidates.ts';
 import { isPhotoOnly, subjectLabel } from '../src/lib/eventKinds.ts';
 
 function unknown(eventId: string, localId: string, detectedAt: string, extra: Partial<Unknown> = {}): Unknown {
@@ -51,6 +51,43 @@ describe('pickSimilar — 서버 targetEventId 우선 (6-3)', () => {
       suggestion: { profileId: 'p-1', name: '엄마', localId: 'unknown-0', score: 0.6, targetEventId: 'r2-a' },
     });
     assert.equal(pickSimilar(u, [u, run2]), null);
+  });
+});
+
+describe('similarGroups — 바로 이웃만 양방향 (12-03 사용자 결정 (가))', () => {
+  // 12-03 실측과 같은 모양: 새것부터 C0→C2, C1→C3, C2→C4, C3→C4, C4 는 제안 없음
+  const to = (target: string) => ({ ...similarTo('unknown-x'), targetEventId: target });
+  const c4 = unknown('c4', 'unknown-4', '2026-12-03T06:57:21Z');
+  const c3 = unknown('c3', 'unknown-3', '2026-12-03T08:23:45Z', { suggestion: to('c4') });
+  const c2 = unknown('c2', 'unknown-2', '2026-12-03T08:23:48Z', { suggestion: to('c4') });
+  const c1 = unknown('c1', 'unknown-1', '2026-12-03T08:23:52Z', { suggestion: to('c3') });
+  const c0 = unknown('c0', 'unknown-0', '2026-12-03T08:25:06Z', { suggestion: to('c2') });
+  const list = [c0, c1, c2, c3, c4];
+  const group = (id: string) => (similarGroups(list).get(id) ?? []).map((u) => u.eventId);
+
+  test('먼저 들어온 후보에서도 나중 후보가 묶인다 — 가리키는 쪽 + 가리켜지는 쪽, 목록 순서', () => {
+    assert.deepEqual(group('c2'), ['c0', 'c4']);
+    assert.deepEqual(group('c0'), ['c2']);
+  });
+
+  test('자기 제안이 없는 가장 오래된 후보도 자기를 가리키는 후보들과 묶인다', () => {
+    assert.deepEqual(group('c4'), ['c2', 'c3']);
+  });
+
+  test('사슬은 더 따라가지 않는다 — 이웃의 이웃은 빠진다', () => {
+    assert.deepEqual(group('c1'), ['c3']);
+    assert.equal(group('c0').includes('c4'), false);
+  });
+
+  test('다른 카메라·자기 자신·목록 밖·이름 있는 제안은 연결하지 않는다', () => {
+    const otherCam = unknown('o', 'unknown-9', '2026-12-03T08:30:00Z', { cameraId: 'cam-2', suggestion: to('c4') });
+    const self = unknown('s', 'unknown-8', '2026-12-03T08:31:00Z', { suggestion: to('s') });
+    const outside = unknown('g', 'unknown-7', '2026-12-03T08:32:00Z', { suggestion: to('gone') });
+    const named = unknown('n', 'unknown-6', '2026-12-03T08:33:00Z', {
+      suggestion: { profileId: 'p-1', name: '엄마', localId: 'unknown-4', score: 0.6, targetEventId: 'c4' },
+    });
+    const groups = similarGroups([otherCam, self, outside, named, c4]);
+    for (const id of ['o', 's', 'g', 'n', 'c4']) assert.deepEqual(groups.get(id), [], id);
   });
 });
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { profileApi, unknownApi } from '../api/endpoints';
 import type { Profile, Unknown } from '../api/types';
 import { Dialog } from '../components/Dialog';
+import { PhotoDialog } from '../components/PhotoDialog';
 import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
@@ -48,6 +49,8 @@ function Candidates() {
   const profiles = useResource(loadProfiles);
   const [selected, setSelected] = useState<string[]>([]);
   const [dialog, setDialog] = useState<DialogState>(null);
+  /** 사진을 크게 보는 중인 후보 (eventId). 목록이 다시 와도 같은 후보의 새 서명 링크를 쓰도록 id 로 둔다 */
+  const [viewing, setViewing] = useState<string | null>(null);
 
   // 두 목록을 다시 받는다. reload 는 실패·취소에도 resolve 하므로 기다려도 멈추지 않는다
   const refreshAll = useCallback(async () => {
@@ -62,6 +65,8 @@ function Candidates() {
 
   const list = unknowns.state.status === 'ready' ? unknowns.state.data : null;
   const byId = useMemo(() => new Map((list ?? []).map((u) => [u.eventId, u])), [list]);
+  // 그사이 이름이 붙어 목록에서 빠지면 undefined → 대화상자가 닫힌다
+  const viewed = viewing !== null ? byId.get(viewing) : undefined;
 
   // 다른 화면에서 등록돼 목록에서 빠진 후보는 선택에서도 뺀다
   useEffect(() => {
@@ -168,6 +173,7 @@ function Candidates() {
                 onSelectWithSimilar={(s) => selectWithSimilar(u, s)}
                 onAttach={(profileId, name) => attachOne(u, profileId, name)}
                 onExpired={unknowns.reloadSoon}
+                onExpand={() => setViewing(u.eventId)}
               />
             );
           })}
@@ -210,6 +216,16 @@ function Candidates() {
         </div>
       ) : null}
 
+      {viewed ? (
+        <PhotoDialog
+          title={`후보 사진 · ${formatDateTime(viewed.detectedAt)}`}
+          photoUrl={viewed.snapshotUrl}
+          photoAlt={`감지된 사람 ${shortLocalId(viewed.localId)}`}
+          onClose={() => setViewing(null)}
+          onExpired={unknowns.reloadSoon}
+        />
+      ) : null}
+
       {dialog?.kind === 'register' ? (
         <RegisterDialog
           ids={selected}
@@ -248,6 +264,8 @@ interface CardProps {
   onSelectWithSimilar: (similar: Unknown) => void;
   onAttach: (profileId: string, name: string) => Promise<void>;
   onExpired: () => void;
+  /** 사진 크게 보기 */
+  onExpand: () => void;
 }
 
 function CandidateCard({
@@ -260,6 +278,7 @@ function CandidateCard({
   onSelectWithSimilar,
   onAttach,
   onExpired,
+  onExpand,
 }: CardProps) {
   // 중복 제출 방지: 두 번째 요청은 409 → "다른 곳에서 먼저 처리되었습니다" 가 보인다 (useSingleFlight, 카드마다 따로)
   const { busy: attaching, run } = useSingleFlight();
@@ -269,9 +288,11 @@ function CandidateCard({
     <li className={`cand${selected ? ' cand--selected' : ''}${blocked ? ' cand--blocked' : ''}`}>
       <label className="cand__main" htmlFor={checkboxId}>
         <SignedImage url={u.snapshotUrl} alt={`감지된 사람 ${shortLocalId(u.localId)}`} className="cand__thumb" onExpired={onExpired} />
-        <span className="cand__check">
+        {/* 체크박스는 화면에서 숨긴다(사용자 결정 12-03 — 선택은 카드 테두리로 보인다). 키보드·스크린리더용으로 실제 input 은
+            남긴다: 카드(label)를 누르거나 포커스 뒤 Space 로 선택, 포커스는 카드 링으로 보인다(.cand:has(:focus-visible)) */}
+        <span className="visually-hidden">
           <input id={checkboxId} type="checkbox" checked={selected} disabled={blocked} onChange={onToggle} />
-          <span className="visually-hidden">선택</span>
+          선택
         </span>
         <span className="cand__info">
           <span className="cand__time">{formatDateTime(u.detectedAt)}</span>
@@ -279,6 +300,23 @@ function CandidateCard({
           {blocked ? <span className="cand__note">다른 카메라 — 함께 묶을 수 없음</span> : null}
         </span>
       </label>
+      {u.snapshotUrl ? (
+        // label 밖에 둔다 — 안에 있으면 누를 때 선택이 바뀔 수 있다. 전파도 막는다(카드에 다른 클릭 처리가 생겨도 선택 불변)
+        <button
+          type="button"
+          className="cand__expand"
+          aria-label={`${formatDateTime(u.detectedAt)} 후보 사진 크게 보기`}
+          title="크게 보기"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExpand();
+          }}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+          </svg>
+        </button>
+      ) : null}
       {s ? (
         <div className="cand__suggest">
           {s.name ? (

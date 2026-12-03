@@ -5,6 +5,8 @@ interface Props {
   /** 닫기 요청 (Esc, 바깥 클릭, 취소). busy 중에는 무시한다. */
   onClose: () => void;
   busy?: boolean;
+  /** 넓은 대화상자 (사진 크게 보기) */
+  wide?: boolean;
   children: ReactNode;
 }
 
@@ -12,7 +14,7 @@ interface Props {
  * 모달 대화상자. 브라우저 기본 <dialog> + showModal() — 포커스 가두기·Esc·배경 비활성화를 브라우저가 맡는다.
  * 열 때 마운트하고 닫을 때 언마운트하는 방식으로 쓴다: `{open && <Dialog …/>}`.
  */
-export function Dialog({ title, onClose, busy = false, children }: Props) {
+export function Dialog({ title, onClose, busy = false, wide = false, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const busyRef = useRef(busy);
@@ -36,7 +38,7 @@ export function Dialog({ title, onClose, busy = false, children }: Props) {
   return (
     <dialog
       ref={ref}
-      className="dialog"
+      className={wide ? 'dialog dialog--wide' : 'dialog'}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();

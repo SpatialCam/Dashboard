@@ -203,7 +203,7 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
               </div>
             ) : null}
             <p className="muted search__count">결과 {result.items.length}건</p>
-            <ul className="feed">
+            <ul className="ev-grid">
               {result.items.map((e) => (
                 <EventCard
                   key={e.eventId}

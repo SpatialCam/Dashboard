@@ -1,14 +1,16 @@
 import { useRef } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
-import { companionsLine, isPhotoOnly, isTaggable, subjectLabel } from '../lib/eventKinds';
+import { cardThumb, companionsLine, isPhotoOnly, isTaggable, subjectLabel } from '../lib/eventKinds';
+import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
 import { formatDateTime } from '../lib/format';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
 /*
- * 이벤트 카드 1장 (피드·검색 공용): 종류 아이콘·문구, 시각·주체(사람 이름·동물 종류)·카메라, "함께: …"(설명 문장이
- * 동반 대상을 담으면 생략), 설명,
- * 펼치면 클립(감지 시점부터 재생) — 처음 보는 사람은 클립 대신 사진. 설명을 고칠 수 있는 종류는 패널에 "설명 고치기".
+ * 이벤트 카드 1장 (피드·사람별 목록·검색 공용, 그리드 카드 — 사용자 요청 D2, 12-04).
+ * 카드 = 썸네일(16:9) · 종류와 주체(사람 이름·동물 종류) · 설명 2줄 · 시각과 카메라. 카드 전체가 버튼 하나다.
+ * 누르면 대화상자로 영상(감지 시점부터 재생) — 처음 보는 사람은 사진 —, "함께: …"(설명 문장이 동반 대상을 담으면 생략),
+ * 설명 전문, 고칠 수 있는 종류는 "설명 고치기". 그리드에서는 제자리 펼침이 행 높이를 흔들어서 대화상자로 바꿨다.
  * 서버 데이터는 텍스트로만 렌더하고, 영상·포스터·사진 주소는 useSignedSrc(http·https 만, 만료 시 onExpired 1회)를 거친다.
  */
 
@@ -43,7 +45,9 @@ function typeInfo(e: FeedEvent): TypeInfo {
 interface EventCardProps {
   event: FeedEvent;
   highlight: boolean;
+  /** 대화상자가 열려 있는가 (목록당 하나 — 화면이 openId 로 관리) */
   open: boolean;
+  /** 열기·닫기 */
   onToggle: () => void;
   onExpired: () => void;
   /**
@@ -51,7 +55,7 @@ interface EventCardProps {
    * 신호로 다시 받지 않는 화면(검색)은 사용자가 할 일을 알려 주는 문구를 넘긴다.
    */
   clipPendingNote?: string;
-  /** 펼친 패널의 "설명 고치기" (고칠 수 있는 종류 — isTaggable — 에만 보인다). 없으면 버튼을 숨긴다. */
+  /** 대화상자의 "설명 고치기" (고칠 수 있는 종류 — isTaggable — 에만 보인다). 없으면 버튼을 숨긴다. */
   onEditDescription?: () => void;
 }
 
@@ -71,60 +75,114 @@ export function EventCard({
   const photoOnly = !e.clip && isPhotoOnly(e.type);
   // 서버 렌더러 문장이 동반 대상을 이미 담으면 "함께:" 줄은 숨긴다 (companionsLine, 사용자 결정 B)
   const companions = companionsLine(e);
-  const panelId = `ev-panel-${e.eventId}`;
+  const time = formatDateTime(e.occurredAt);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  // 닫은 뒤 카드로 포커스를 돌려준다 (대화상자가 언마운트된 다음 틱 — 열려 있는 동안 바깥은 inert)
+  function close() {
+    onToggle();
+    window.setTimeout(() => buttonRef.current?.focus(), 0);
+  }
+
   return (
-    <li className={`ev ev--${info.tone}${highlight ? ' ev--unread' : ''}${open ? ' ev--open' : ''}`}>
-      <button type="button" className="ev__head" aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
-        <span className="ev__icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24">
-            <path d={info.icon} />
-          </svg>
-        </span>
-        <span className="ev__main">
-          <span className="ev__title">
-            {info.label}
-            {highlight ? <span className="pill pill--new">새 이벤트</span> : null}
+    <li className={`evc evc--${info.tone}${highlight ? ' evc--unread' : ''}`}>
+      <button ref={buttonRef} type="button" className="evc__button" aria-haspopup="dialog" onClick={onToggle}>
+        <span className="evc__media">
+          <CardThumbnail event={e} icon={info.icon} onExpired={onExpired} />
+          <span className="evc__badges">
+            {highlight ? <span className="pill pill--new">새 이벤트</span> : <span />}
+            {e.clip ? (
+              <span className="evc__kind">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8 5v14l11-7L8 5Z" />
+                </svg>
+                영상
+              </span>
+            ) : photoOnly && e.snapshotUrl ? (
+              <span className="evc__kind">사진</span>
+            ) : null}
           </span>
-          <span className="ev__meta">
-            {formatDateTime(e.occurredAt)}
-            {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
-          </span>
-          {companions ? <span className="ev__with">함께: {companions}</span> : null}
-          {e.description ? <span className="ev__desc">{e.description}</span> : null}
         </span>
-        <span className="ev__side">
-          {e.clip ? (
-            <span className="ev__clip">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M8 5v14l11-7L8 5Z" />
+        <span className="evc__body">
+          <span className="evc__title">
+            <span className="evc__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d={info.icon} />
               </svg>
-              영상
             </span>
-          ) : photoOnly && e.snapshotUrl ? (
-            <span className="ev__clip">사진</span>
+            <span className="evc__type">{info.label}</span>
+            {subject ? <span className="evc__subject">· {subject}</span> : null}
+          </span>
+          {e.description ? (
+            <span className="evc__desc">{e.description}</span>
+          ) : companions ? (
+            <span className="evc__desc">함께: {companions}</span>
           ) : null}
-          <svg className="ev__chevron" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
+          <span className="evc__meta">
+            <span>{time}</span>
+            <span className="mono">{e.cameraId}</span>
+          </span>
         </span>
       </button>
       {open ? (
-        <div id={panelId} className="ev__panel">
-          {photoOnly ? (
-            <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
-          ) : (
-            <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
-          )}
-          {onEditDescription && isTaggable(e.type) ? (
-            <div className="ev__actions">
-              <button type="button" className="btn btn--secondary btn--small" onClick={onEditDescription}>
+        <Dialog title={info.label} wide onClose={close}>
+          <div className="evd">
+            <p className="evd__meta">
+              {time}
+              {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
+            </p>
+            {companions ? <p className="evd__with">함께: {companions}</p> : null}
+            {e.description ? <p className="evd__desc">{e.description}</p> : null}
+            {photoOnly ? (
+              <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
+            ) : (
+              <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
+            )}
+          </div>
+          <div className="dialog__actions">
+            {onEditDescription && isTaggable(e.type) ? (
+              <button type="button" className="btn btn--secondary" onClick={onEditDescription}>
                 설명 고치기
               </button>
-            </div>
-          ) : null}
-        </div>
+            ) : null}
+            <button type="button" className="btn btn--primary" onClick={close}>
+              닫기
+            </button>
+          </div>
+        </Dialog>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * 카드 썸네일. 링크가 없거나 불러오지 못하면 같은 16:9 자리에 종류 아이콘과 문구(영상 도착 전 등)를 둔다.
+ * 장식이 아니라 내용이지만, 카드 버튼의 글자가 같은 정보를 담으므로 alt 는 비운다(화면 낭독기가 두 번 읽지 않게).
+ */
+function CardThumbnail({ event, icon, onExpired }: { event: FeedEvent; icon: string; onExpired: () => void }) {
+  const thumb = cardThumb(event);
+  const { src, onError, onLoad } = useSignedSrc(thumb.url, onExpired);
+  if (!src) {
+    return (
+      <span className="evc__placeholder">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d={icon} />
+        </svg>
+        <span>{thumb.url ? '미리보기 없음' : thumb.emptyLabel}</span>
+      </span>
+    );
+  }
+  return (
+    <img
+      className={thumb.fit === 'contain' ? 'evc__img evc__img--contain' : 'evc__img'}
+      src={src}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={onError}
+      onLoad={onLoad}
+    />
   );
 }
 

@@ -205,7 +205,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     body = (
       <>
         <RefreshError message={feed.refreshError} onRetry={() => void refresh()} />
-        <ul className="feed">
+        <ul className="ev-grid">
           {feed.items.map((e) => (
             <EventCard
               key={e.eventId}
@@ -234,7 +234,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
 
   return (
     <div className="page">
-      <PageHead title="이벤트" sub="카메라가 감지한 상황입니다. 항목을 누르면 영상을 볼 수 있습니다." />
+      <PageHead title="이벤트" sub="카메라가 감지한 상황입니다. 카드를 누르면 영상과 자세한 내용을 볼 수 있습니다." />
       {body}
       {editing ? (
         <TagEditDialog event={editing} onClose={() => setEditing(null)} onDone={onTagDone} onStale={onTagStale} />

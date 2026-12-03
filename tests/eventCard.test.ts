@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Companion, FeedEvent, SearchItem } from '../src/api/types.ts';
 import {
+  cardThumb,
   companionsLabel,
   companionsLine,
   isTaggable,
@@ -127,5 +128,41 @@ describe('설명 수정 응답으로 목록 갱신', () => {
     assert.deepEqual(replaceEvent(items, feedEvent('z', 'Z')), items);
     assert.deepEqual(removeEvent(items, 'a').map((x) => x.eventId), ['b']);
     assert.deepEqual(removeEvent(items, 'z').map((x) => x.eventId), ['a', 'b']);
+  });
+});
+
+describe('cardThumb — 그리드 카드 썸네일 (D2)', () => {
+  const clip = (keyframeUrl: string | null) => ({
+    url: 'https://x/clip.mp4',
+    contentType: 'video/mp4',
+    startTime: '2026-12-04T01:00:00Z',
+    eventTime: '2026-12-04T01:00:03Z',
+    keyframeUrl,
+  });
+
+  test('영상이 있으면 대표 프레임을 16:9 로 자른다', () => {
+    assert.deepEqual(cardThumb({ type: 'FALL', clip: clip('https://x/k.jpg'), snapshotUrl: null }), {
+      url: 'https://x/k.jpg',
+      fit: 'cover',
+      emptyLabel: '미리보기 없음',
+    });
+    assert.equal(cardThumb({ type: 'TRANSIT', clip: clip(null), snapshotUrl: null }).url, null);
+  });
+
+  test('처음 보는 사람은 얼굴 사진을 자르지 않는다, 없으면 "사진 도착 전"', () => {
+    assert.deepEqual(cardThumb({ type: 'UNKNOWN_DETECTED', clip: null, snapshotUrl: 'https://x/s.jpg' }), {
+      url: 'https://x/s.jpg',
+      fit: 'contain',
+      emptyLabel: '사진 도착 전',
+    });
+    assert.equal(cardThumb({ type: 'UNKNOWN_DETECTED', clip: null, snapshotUrl: null }).emptyLabel, '사진 도착 전');
+  });
+
+  test('영상 종류인데 클립이 아직 없으면 "영상 도착 전"', () => {
+    assert.deepEqual(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null }), {
+      url: null,
+      fit: 'cover',
+      emptyLabel: '영상 도착 전',
+    });
   });
 });

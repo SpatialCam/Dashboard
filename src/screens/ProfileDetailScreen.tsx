@@ -190,7 +190,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
     body = (
       <>
         <RefreshError message={list.refreshError} onRetry={() => void refresh()} />
-        <ul className="feed">
+        <ul className="ev-grid">
           {list.items.map((e) => (
             <EventCard
               key={e.eventId}

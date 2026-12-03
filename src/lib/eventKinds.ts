@@ -14,6 +14,26 @@ export function isPhotoOnly(type: string): boolean {
   return PHOTO_ONLY_TYPES.has(type);
 }
 
+/** 그리드 카드 썸네일 (12-04, 사용자 요청 D2): 어떤 링크를 어떻게 보여 주고, 없을 때 무엇이라 적는가. */
+export interface CardThumb {
+  /** 서명 링크 (useSignedSrc 를 거친다). 없으면 null → 자리 표시 */
+  url: string | null;
+  /** cover = 16:9 로 자름(장면 프레임), contain = 자르지 않음(처음 보는 사람 얼굴 사진 — 잘리면 얼굴이 안 보인다) */
+  fit: 'cover' | 'contain';
+  /** 링크가 없을 때 자리 표시 문구 */
+  emptyLabel: string;
+}
+
+/**
+ * 영상이 있으면 그 대표 프레임(clip.keyframeUrl — 펼친 영상의 poster 와 같은 객체), 처음 보는 사람은 스냅샷 사진.
+ * 영상 종류인데 클립이 아직 없으면 "영상 도착 전"(피드는 도착 신호로 다시 받아 자동으로 채워진다).
+ */
+export function cardThumb(e: Pick<FeedEvent, 'type' | 'clip' | 'snapshotUrl'>): CardThumb {
+  if (e.clip) return { url: e.clip.keyframeUrl, fit: 'cover', emptyLabel: '미리보기 없음' };
+  if (isPhotoOnly(e.type)) return { url: e.snapshotUrl, fit: 'contain', emptyLabel: '사진 도착 전' };
+  return { url: null, fit: 'cover', emptyLabel: '영상 도착 전' };
+}
+
 /** COCO person. 엣지 Re-ID·서버 이름 풀이는 사람만 한다. */
 export const CLASS_PERSON = 0;
 const CLASS_CAT = 15;

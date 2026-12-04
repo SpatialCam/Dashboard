@@ -157,14 +157,18 @@ export function replaceEvent<T extends FeedEvent>(items: readonly T[], updated: 
 
 /**
  * 피드·사람별 목록에서 접힌 "이동해 멈춤" 을 뺀다 (서버 6bbeca4 — 같은 도착의 이동·체류 시작을 한 카드로, 12-04).
- * 서버 목록은 접힌 행을 이미 빼지만, 화면이 들고 있던 옛 항목(접히기 전에 받은 SETTLED, 다음 페이지 경계 밖)이나
- * foldedInto 가 붙은 항목이 남지 않게: foldedInto 가 있거나, 다른 항목의 arrivedVia 가 가리키는 항목은 그리지 않는다.
- * 검색 결과에는 쓰지 않는다(SETTLED 만 맞은 결과도 보여 준다).
+ * 서버 목록은 접힌 행을 이미 빼지만, 화면이 들고 있던 옛 항목(접히기 전에 받은 SETTLED, 다음 페이지 경계 밖)이 남지 않게
+ * **같은 목록 안 다른 카드의 arrivedVia 가 가리키는 항목만** 그리지 않는다 — 부모 카드가 실제로 목록에 있을 때만.
+ *
+ * foldedInto 로는 빼지 않는다(검토 M1): 사람별 목록의 "혼합 쌍"(SETTLED 는 이 사람, 그 체류 시작은 다른 사람·미상)에서
+ * 서버는 이 사람 목록에 SETTLED 를 남기는데 옛 서버는 foldedInto 를 실어 보냈다 — 그걸로 빼면 이 사람의 이동 카드가
+ * 사라지고, 한 페이지가 전부 그런 항목이면 "더 보기" 가 같은 페이지를 반복할 수 있다. 새 서버는 목록 행의 foldedInto 를
+ * 항상 null 로 보낸다. 검색 결과에는 쓰지 않는다(SETTLED 만 맞은 결과도 보여 준다).
  */
 export function hideFolded<T extends FeedEvent>(items: readonly T[]): T[] {
   const folded = new Set<string>();
   for (const e of items) if (e.arrivedVia?.eventId) folded.add(e.arrivedVia.eventId);
-  return items.filter((e) => !e.foldedInto && !folded.has(e.eventId));
+  return folded.size === 0 ? [...items] : items.filter((e) => !folded.has(e.eventId));
 }
 
 /** 발생 시각(ms). 읽을 수 없으면 0 — 정렬에서 맨 뒤로 간다. */

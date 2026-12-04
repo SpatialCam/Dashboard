@@ -176,8 +176,10 @@ export interface FeedEvent {
    */
   arrivedVia?: { eventId: string; occurredAt: string } | null;
   /**
-   * 이 이벤트(접힌 TRANSIT SETTLED)가 접혀 들어간 체류 시작의 eventId. 피드·사람별 목록에는 접힌 행이 오지 않고 단건·검색에서만
-   * 보인다. 피드·사람별 목록은 이 값이 있으면 그리지 않는다(lib/eventKinds.ts hideFolded), 검색은 숨기지 않는다.
+   * 이 이벤트(접힌 TRANSIT SETTLED)가 접혀 들어간 체류 시작의 eventId — 단건(GET /api/events/{id})·검색에서만 값이 있다.
+   * 목록 행(피드·사람별)에서는 새 서버가 항상 null 로 보낸다(서버 850d1cc). 화면은 이 값으로 숨기지 않는다 — 사람별 목록의
+   * "혼합 쌍"(SETTLED 는 이 사람, 체류 시작은 다른 사람·미상)은 이 사람 목록에 이동 카드로 남아야 한다(검토 M1).
+   * 숨김은 같은 목록 안 부모 카드의 arrivedVia 로만(lib/eventKinds.ts hideFolded).
    */
   foldedInto?: string | null;
 }

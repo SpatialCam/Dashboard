@@ -68,8 +68,13 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
   const startRef = useRef<CropView | null>(null);
   /** 화면에 닿아 있는 포인터들 (핀치 계산) */
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  /** 핀치 시작 거리와 시작 확대 — 확대는 첫 갱신 때의 최신 상태에서 읽는다(재검토 nit 3) */
+  /** 핀치 시작 거리와 시작 확대 — 확대는 첫 갱신 때 마지막으로 그려진 보기에서 읽는다(재검토 nit 3) */
   const pinch = useRef<{ distance: number; zoom: number | null } | null>(null);
+  /** 마지막으로 화면에 반영된 보기 (커밋 뒤 갱신 — 렌더 중에 ref 를 쓰지 않는다) */
+  const committedView = useRef<CropView | null>(null);
+  useLayoutEffect(() => {
+    committedView.current = view;
+  });
   const hintId = useId();
   const zoomId = useId();
 
@@ -164,12 +169,10 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
         pinch.current = { distance, zoom: null };
         return;
       }
-      const p = pinch.current;
-      setView((v) => {
-        if (!v) return v;
-        if (p.zoom === null) p.zoom = v.zoom;
-        return zoomTo(v, pinchZoom(p.zoom, p.distance, distance), a);
-      });
+      // 시작 확대는 첫 갱신 때 마지막으로 그려진 보기에서 읽는다 — updater 안에서 ref 를 바꾸지 않는다(재검토 nit)
+      if (pinch.current.zoom === null) pinch.current.zoom = committedView.current?.zoom ?? view.zoom;
+      const zoom = pinchZoom(pinch.current.zoom, pinch.current.distance, distance);
+      setView((v) => (v ? zoomTo(v, zoom, a) : v));
       return;
     }
     // 한 손가락·마우스: 원이 손가락을 따라간다 (사진 표시 크기 기준 정규화 거리).

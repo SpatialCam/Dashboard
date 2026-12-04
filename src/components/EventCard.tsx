@@ -13,7 +13,9 @@ import {
 } from '../lib/eventKinds';
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
-import { errorMessage, isStatus } from '../lib/errors';
+import { ApiError } from '../api/client';
+import { viaFailure, viaStart, type ViaState } from '../lib/arrivedVia';
+import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatShortDateTime } from '../lib/format';
 import {
   DETECT_WORDS,
@@ -186,12 +188,6 @@ export function EventCard({
   );
 }
 
-type ViaState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'notFound' }
-  | { status: 'ready'; event: FeedEvent };
-
 /**
  * 카드 대화상자. 체류 시작에 "이동해 멈춤" 이 접혀 있으면(arrivedVia) [도착 전 이동 장면 보기] 로 같은 대화상자 안에서
  * 그 장면(GET /api/events/{id})을 보여 주고 [돌아가기] 로 돌아온다 — 대화상자를 겹쳐 열지 않는다(검토 A1 과 같은 규칙).
@@ -220,16 +216,21 @@ function EventDialog({
   const viaId = e.arrivedVia?.eventId ?? null;
 
   useEffect(() => {
-    if (step !== 'via' || !viaId) return;
+    if (step !== 'via') return;
+    // 목록 재조회로 이 카드의 arrivedVia 가 없어졌으면(접기가 풀림 등) "불러오는 중…" 에 멈추지 않게 본 장면으로 (검토 S3)
+    if (!viaId) {
+      setStep('main');
+      return;
+    }
     const ctrl = new AbortController();
-    setVia((prev) => (prev.status === 'ready' && viaTry > 0 ? prev : { status: 'loading' }));
+    setVia((prev) => viaStart(prev, viaTry > 0));
     eventApi
       .get(viaId, ctrl.signal)
       .then((event) => setVia({ status: 'ready', event }))
       .catch((err: unknown) => {
-        if (ctrl.signal.aborted || isStatus(err, 401)) return;
-        if (isStatus(err, 404)) setVia({ status: 'notFound' });
-        else setVia({ status: 'error', message: errorMessage(err) });
+        if (ctrl.signal.aborted) return;
+        const next = viaFailure(err instanceof ApiError ? err.status : null, errorMessage(err));
+        if (next) setVia(next);
       });
     return () => ctrl.abort();
   }, [step, viaId, viaTry]);
@@ -261,9 +262,13 @@ function EventDialog({
             </button>
           </p>
           {via.status === 'loading' ? (
-            <p className="clip-note">불러오는 중…</p>
+            <p className="clip-note" role="status">
+              불러오는 중…
+            </p>
           ) : via.status === 'notFound' ? (
-            <p className="clip-note">이 장면을 찾을 수 없습니다. 삭제되었을 수 있습니다.</p>
+            <p className="clip-note" role="status">
+              이 장면을 찾을 수 없습니다. 삭제되었을 수 있습니다.
+            </p>
           ) : via.status === 'error' ? (
             <div className="clip-note">
               <p>{via.message}</p>

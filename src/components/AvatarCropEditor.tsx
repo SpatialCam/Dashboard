@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import type { SnapshotCrop } from '../api/types';
 import {
   circleOf,
@@ -41,7 +50,13 @@ interface Props {
 export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, onCancel }: Props) {
   const { src, onError, onLoad } = useSignedSrc(url, onExpired);
   const mainRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  /** 무대 요소 (휠 리스너를 다시 달기 위한 상태 — 서명 링크가 바뀌어 무대가 다시 마운트돼도 리스너가 따라간다, 재검토 nit 4) */
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const attachStage = useCallback((el: HTMLDivElement | null) => {
+    stageRef.current = el;
+    setStageEl(el);
+  }, []);
   const imgRef = useRef<HTMLImageElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   /** 무대 표시 크기 (img width·height 속성) — 작은 원본도 키운다 (검토 S4) */
@@ -53,7 +68,8 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
   const startRef = useRef<CropView | null>(null);
   /** 화면에 닿아 있는 포인터들 (핀치 계산) */
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
+  /** 핀치 시작 거리와 시작 확대 — 확대는 첫 갱신 때의 최신 상태에서 읽는다(재검토 nit 3) */
+  const pinch = useRef<{ distance: number; zoom: number | null } | null>(null);
   const hintId = useId();
   const zoomId = useId();
 
@@ -67,8 +83,9 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
     setView(start);
   }
 
-  // 무대 크기: 높이 min(56vh, 440 px) 목표, 편집 칸 폭 안. 창 크기가 바뀌면 다시 (좌표는 화면 rect 기준이라 영향 없음)
-  useEffect(() => {
+  // 무대 크기: 높이 min(56vh, 440 px) 목표, 편집 칸 폭 안. 창 크기가 바뀌면 다시 (좌표는 화면 rect 기준이라 영향 없음).
+  // 그리기 전에 재서 원본 크기로 잠깐 그려지지 않게 layout effect (재검토 nit 1)
+  useLayoutEffect(() => {
     if (aspect === null) return;
     const a = aspect;
     function measure() {
@@ -97,7 +114,7 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
   const busyRef = useRef(busy);
   busyRef.current = busy;
   useEffect(() => {
-    const stage = stageRef.current;
+    const stage = stageEl;
     if (!stage || aspect === null) return;
     const a = aspect;
     function onWheel(ev: WheelEvent) {
@@ -108,7 +125,7 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
     }
     stage.addEventListener('wheel', onWheel, { passive: false });
     return () => stage.removeEventListener('wheel', onWheel);
-  }, [aspect]);
+  }, [stageEl, aspect]);
 
   const ready = aspect !== null && view !== null;
 
@@ -128,22 +145,31 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
 
   function onPointerMove(ev: PointerEvent<HTMLDivElement>) {
     const prev = pointers.current.get(ev.pointerId);
-    if (!prev || !ready || busy) return;
+    if (!prev || !ready) return;
+    const next = { x: ev.clientX, y: ev.clientY };
+    // 위치는 저장 중에도 따라가 둔다 — 저장이 끝난 뒤 첫 이동이 그동안 쌓인 거리만큼 튀지 않게 (재검토 nit 2)
+    pointers.current.set(ev.pointerId, next);
+    if (busy) {
+      pinch.current = null;
+      return;
+    }
     const a = aspect;
     const rect = ev.currentTarget.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return;
-    const next = { x: ev.clientX, y: ev.clientY };
-    pointers.current.set(ev.pointerId, next);
     if (pointers.current.size >= 2) {
       const [p1, p2] = [...pointers.current.values()];
       if (!p1 || !p2) return;
       const distance = Math.hypot(p1.x - p2.x, p1.y - p2.y);
       if (!pinch.current) {
-        pinch.current = { distance, zoom: view.zoom };
+        pinch.current = { distance, zoom: null };
         return;
       }
-      const zoom = pinchZoom(pinch.current.zoom, pinch.current.distance, distance);
-      setView((v) => (v ? zoomTo(v, zoom, a) : v));
+      const p = pinch.current;
+      setView((v) => {
+        if (!v) return v;
+        if (p.zoom === null) p.zoom = v.zoom;
+        return zoomTo(v, pinchZoom(p.zoom, p.distance, distance), a);
+      });
       return;
     }
     // 한 손가락·마우스: 원이 손가락을 따라간다 (사진 표시 크기 기준 정규화 거리).
@@ -184,7 +210,7 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
       <div ref={mainRef} className="crop__main">
         {src ? (
           <div
-            ref={stageRef}
+            ref={attachStage}
             className={ready ? 'crop__stage crop__stage--ready' : 'crop__stage'}
             tabIndex={ready ? 0 : -1}
             role="group"

@@ -136,7 +136,8 @@ export function stageSize(aspect: number, maxWidth: number, maxHeight: number): 
     width = maxWidth;
     height = width / aspect;
   }
-  return { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
+  // 내림: CSS max-height(같은 목표값)보다 0.5 px 커져 세로만 눌리는 일이 없게
+  return { width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) };
 }
 
 /** SVG viewBox 문자열 */

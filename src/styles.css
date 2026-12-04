@@ -2212,6 +2212,9 @@ input {
 .crop__img {
   display: block;
   max-width: 100%;
+  /* 크기 계산 전(사진 로드 직후)에도 큰 원본이 무대를 넘지 않게 — stageSize 와 같은 목표값 (재검토 nit 1) */
+  max-height: 440px;
+  max-height: min(56vh, 440px);
   height: auto;
   -webkit-user-drag: none;
 }

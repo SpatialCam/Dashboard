@@ -145,6 +145,23 @@ describe('RecordingPlayer 소스 — 라이브 시작·오류 정리·401 (검�
   });
 });
 
+describe('EventDetail — 녹화가 나중에 생겨도 보던 클립을 끊지 않음 (12-05 사용자 결정)', () => {
+  const card = readFileSync(new URL('../src/components/EventCard.tsx', import.meta.url), 'utf8');
+  const detail = card.slice(card.indexOf('function EventDetail'), card.indexOf('\n}\n', card.indexOf('function EventDetail')));
+
+  test('열 때 recording 이 없으면 클립으로 시작, 이벤트가 바뀌어 초기화할 때도 같은 규칙', () => {
+    assert.ok(detail.includes('useState(() => rec === null)'));
+    assert.ok(detail.includes('setUseClip(rec === null)'));
+    assert.ok(!/setShownId\(e\.eventId\);\s*setUseClip\(false\)/.test(detail), '초기화에서 무조건 녹화로 바꾸지 않는다');
+  });
+
+  test('녹화가 있을 때만 [체류 전체 영상으로] 버튼, 녹화로 바꾸는 건 사용자 조작뿐', () => {
+    assert.ok(detail.includes('rec && !useClip ?'));
+    assert.ok(detail.includes('{rec ? ('));
+    assert.equal(detail.split('setUseClip(false)').length - 1, 1, '[체류 전체 영상으로] onClick 한 곳');
+  });
+});
+
 describe('안내 문구', () => {
   test('길이 표기', () => {
     assert.equal(formatLength(40), '40초');

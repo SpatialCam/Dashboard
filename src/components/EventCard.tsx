@@ -343,7 +343,9 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
   const dwell = leavingDwell(e);
   /** 체류 전체 녹화(서버 recording). 있으면 이벤트 클립 대신 — 오류 때 "이벤트 영상으로 보기" 로 클립으로 돌아갈 수 있다 */
   const rec = validRecording(e.recording);
-  const [useClip, setUseClip] = useState(false);
+  // 열 때 녹화가 없었으면(서버가 live 앞 조각을 기다리는 동안 null) 클립으로 시작 — 나중에 값이 생겨도 보던 클립을 끊지 않고
+  // [체류 전체 영상으로] 버튼만 나타난다 (12-05 사용자 결정)
+  const [useClip, setUseClip] = useState(() => rec === null);
   /** 전환 버튼을 누르면 그 버튼이 사라지므로 새로 보이는 쪽으로 포커스 (검토 S4) */
   const [focusTo, setFocusTo] = useState<'recording' | 'toggle' | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -351,7 +353,7 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
   const [shownId, setShownId] = useState(e.eventId);
   if (shownId !== e.eventId) {
     setShownId(e.eventId);
-    setUseClip(false);
+    setUseClip(rec === null);
     setFocusTo(null);
   }
   useEffect(() => {

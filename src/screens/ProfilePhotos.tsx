@@ -173,7 +173,7 @@ function PhotoManageDialog({ profile, photo, count, onExpired, onClose, onDone, 
         await call();
         onDone(action);
       } catch (err) {
-        const rule = err instanceof ApiError ? photoFailure(action, err.status, count) : null;
+        const rule = err instanceof ApiError ? photoFailure(action, err.status, count, err.type) : null;
         if (rule) {
           if (rule.close) onStale(rule.message);
           else {

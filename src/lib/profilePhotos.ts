@@ -39,22 +39,33 @@ export function pinAction(photo: Pick<ProfileUnknown, 'representative' | 'snapsh
 
 export type PhotoMutation = 'detach' | 'pin' | 'unpin';
 
+/** 서버 R2 409 ProblemDetail type (12-04 확정). 이유 없는 기존 409 는 type 이 없다. */
+export const PROBLEM_LAST_CANDIDATE = 'urn:spatialcam:problem:last-candidate';
+export const PROBLEM_INVALID_VECTOR = 'urn:spatialcam:problem:invalid-vector';
+export const PROBLEM_SNAPSHOT_UNAVAILABLE = 'urn:spatialcam:problem:snapshot-unavailable';
+
+const INVALID_VECTOR_MESSAGE = '남은 사진만으로는 이 사람을 알아볼 정보를 만들 수 없어 이 사진을 뺄 수 없습니다.';
+const SNAPSHOT_UNAVAILABLE_MESSAGE = '사진 파일이 없어 대표 사진으로 쓸 수 없습니다.';
+
 /**
  * 실패 → 화면 처리. null = 이 규칙에 없는 실패(공통 오류 처리 mutationFailure 로).
  * - close: 대화상자를 닫고 토스트(사진·사람이 이미 바뀐 경우), 아니면 대화상자 안에 문구.
  * - 어느 쪽이든 화면은 목록을 다시 받는다(다른 기기에서 먼저 바꿨을 수 있음).
  *
- * 409 의 두 뜻(마지막 후보 / 남은 후보로 인식을 만들 수 없음)은 서버 초안이 문구로만 구분한다 → 화면이 아는 남은 개수로 고르고,
- * 2장 이상인데 409 면 두 경우를 함께 말한다(다른 기기에서 먼저 빼서 마지막이 됐을 수도 있음).
+ * 빼기 409 의 두 뜻은 ProblemDetail `type` 으로 고른다(last-candidate / invalid-vector). type 이 없으면(옛 서버)
+ * 화면이 아는 남은 개수로 고르고, 2장 이상이면 두 경우를 함께 말한다(다른 기기에서 먼저 빼서 마지막이 됐을 수도 있음).
  */
 export function photoFailure(
   action: PhotoMutation,
   status: number,
   count: number,
+  type: string | null = null,
 ): { close: boolean; message: string } | null {
   if (action === 'detach') {
     if (status === 404) return { close: true, message: '이 사진은 이미 이 사람에서 빠졌습니다.' };
     if (status === 409) {
+      if (type === PROBLEM_LAST_CANDIDATE) return { close: false, message: LAST_PHOTO_NOTE };
+      if (type === PROBLEM_INVALID_VECTOR) return { close: false, message: INVALID_VECTOR_MESSAGE };
       return {
         close: false,
         message: canDetach(count)
@@ -66,7 +77,8 @@ export function photoFailure(
   }
   if (action === 'pin') {
     if (status === 404) return { close: true, message: '이 사진은 더 이상 이 사람의 사진이 아닙니다.' };
-    if (status === 409) return { close: false, message: '사진 파일이 없어 대표 사진으로 쓸 수 없습니다.' };
+    // 서버의 PUT 409 는 snapshot-unavailable 하나뿐 — type 이 없어도(옛 초안) 같은 문구
+    if (status === 409) return { close: false, message: SNAPSHOT_UNAVAILABLE_MESSAGE };
     return null;
   }
   if (status === 404) return { close: true, message: '이 사람을 찾을 수 없습니다.' };

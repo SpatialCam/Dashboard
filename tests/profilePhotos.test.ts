@@ -1,7 +1,15 @@
 // 등록된 사람 "합쳐진 사진" 화면 규칙 테스트 (R2, 12-04). 실행: npm run test
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { canDetach, LAST_PHOTO_NOTE, photoFailure, pinAction } from '../src/lib/profilePhotos.ts';
+import {
+  canDetach,
+  LAST_PHOTO_NOTE,
+  photoFailure,
+  pinAction,
+  PROBLEM_INVALID_VECTOR,
+  PROBLEM_LAST_CANDIDATE,
+  PROBLEM_SNAPSHOT_UNAVAILABLE,
+} from '../src/lib/profilePhotos.ts';
 
 describe('canDetach (사용자 결정: 마지막 남은 사진은 뺄 수 없음)', () => {
   test('2장 이상이면 뺄 수 있고, 1장·0장이면 못 뺀다', () => {
@@ -35,7 +43,23 @@ describe('photoFailure', () => {
     assert.deepEqual(photoFailure('detach', 404, 3), { close: true, message: '이 사진은 이미 이 사람에서 빠졌습니다.' });
   });
 
-  test('빼기 409: 화면에 1장뿐이면 마지막 사진 안내, 2장 이상이면 두 뜻을 함께 — 대화상자 안에', () => {
+  test('빼기 409 + type: last-candidate → 마지막 사진 안내, invalid-vector → 인식 정보 안내 (남은 장수와 무관)', () => {
+    assert.deepEqual(photoFailure('detach', 409, 3, PROBLEM_LAST_CANDIDATE), { close: false, message: LAST_PHOTO_NOTE });
+    const vector = photoFailure('detach', 409, 1, PROBLEM_INVALID_VECTOR);
+    assert.equal(vector?.close, false);
+    assert.ok(/알아볼 정보/.test(vector?.message ?? ''));
+    assert.ok(!/이것뿐/.test(vector?.message ?? ''));
+  });
+
+  test('대표 지정 409 + snapshot-unavailable → 사진 없음 문구 (type 없을 때와 같음)', () => {
+    assert.deepEqual(photoFailure('pin', 409, 2, PROBLEM_SNAPSHOT_UNAVAILABLE), photoFailure('pin', 409, 2, null));
+  });
+
+  test('빼기 409 에 모르는 type → type 없을 때처럼 남은 장수로', () => {
+    assert.deepEqual(photoFailure('detach', 409, 1, 'urn:spatialcam:problem:other'), { close: false, message: LAST_PHOTO_NOTE });
+  });
+
+  test('빼기 409 type 없음(옛 서버): 화면에 1장뿐이면 마지막 사진 안내, 2장 이상이면 두 뜻을 함께 — 대화상자 안에', () => {
     assert.deepEqual(photoFailure('detach', 409, 1), { close: false, message: LAST_PHOTO_NOTE });
     const many = photoFailure('detach', 409, 3);
     assert.equal(many?.close, false);

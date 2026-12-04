@@ -1,0 +1,60 @@
+// 등록된 사람 "합쳐진 사진" 화면 규칙 테스트 (R2, 12-04). 실행: npm run test
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { canDetach, LAST_PHOTO_NOTE, photoFailure, pinAction } from '../src/lib/profilePhotos.ts';
+
+describe('canDetach (사용자 결정: 마지막 남은 사진은 뺄 수 없음)', () => {
+  test('2장 이상이면 뺄 수 있고, 1장·0장이면 못 뺀다', () => {
+    assert.equal(canDetach(2), true);
+    assert.equal(canDetach(1), false);
+    assert.equal(canDetach(0), false);
+  });
+});
+
+describe('pinAction', () => {
+  const url = 'https://example.test/s.jpg';
+
+  test('대표가 아닌 사진 → 대표로', () => {
+    assert.deepEqual(pinAction({ representative: false, snapshotUrl: url }, false), { kind: 'pin' });
+    assert.deepEqual(pinAction({ representative: false, snapshotUrl: url }, true), { kind: 'pin' });
+  });
+
+  test('사진이 없는 후보는 대표로 쓸 수 없다 — 안내만', () => {
+    assert.equal(pinAction({ representative: false, snapshotUrl: null }, false).kind, 'note');
+  });
+
+  test('사용자가 고른 대표 → 자동으로 되돌리기, 자동 대표·옛 서버(필드 없음) → 안내만', () => {
+    assert.deepEqual(pinAction({ representative: true, snapshotUrl: url }, true), { kind: 'unpin' });
+    assert.equal(pinAction({ representative: true, snapshotUrl: url }, false).kind, 'note');
+    assert.equal(pinAction({ representative: true, snapshotUrl: url }, undefined).kind, 'note');
+  });
+});
+
+describe('photoFailure', () => {
+  test('빼기 404 = 이미 빠짐 → 닫고 알림', () => {
+    assert.deepEqual(photoFailure('detach', 404, 3), { close: true, message: '이 사진은 이미 이 사람에서 빠졌습니다.' });
+  });
+
+  test('빼기 409: 화면에 1장뿐이면 마지막 사진 안내, 2장 이상이면 두 뜻을 함께 — 대화상자 안에', () => {
+    assert.deepEqual(photoFailure('detach', 409, 1), { close: false, message: LAST_PHOTO_NOTE });
+    const many = photoFailure('detach', 409, 3);
+    assert.equal(many?.close, false);
+    assert.ok(/알아볼 정보/.test(many?.message ?? ''));
+    assert.ok(/이것뿐/.test(many?.message ?? ''));
+  });
+
+  test('대표 지정 404 → 닫기, 409(사진 없음) → 대화상자 안', () => {
+    assert.equal(photoFailure('pin', 404, 2)?.close, true);
+    assert.deepEqual(photoFailure('pin', 409, 2), { close: false, message: '사진 파일이 없어 대표 사진으로 쓸 수 없습니다.' });
+  });
+
+  test('지정 해제 404 = 사람이 없음 → 닫기', () => {
+    assert.deepEqual(photoFailure('unpin', 404, 2), { close: true, message: '이 사람을 찾을 수 없습니다.' });
+  });
+
+  test('규칙에 없는 실패(400·500·409 해제)는 null → 공통 처리', () => {
+    assert.equal(photoFailure('detach', 500, 3), null);
+    assert.equal(photoFailure('pin', 400, 3), null);
+    assert.equal(photoFailure('unpin', 409, 3), null);
+  });
+});

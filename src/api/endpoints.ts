@@ -1,6 +1,17 @@
 import { setCursor } from '../lib/eventKinds';
 import { request, requestWithStatus } from './client';
-import type { Camera, CandidateFrame, FeedEvent, PageCursor, Me, Profile, RecoveryResult, SearchResult, Unknown } from './types';
+import type {
+  Camera,
+  CandidateFrame,
+  FeedEvent,
+  PageCursor,
+  Me,
+  Profile,
+  ProfileUnknown,
+  RecoveryResult,
+  SearchResult,
+  Unknown,
+} from './types';
 
 /** 계정 (/api/auth/*). login·signup·recovery·password-reset 은 공개 경로라 401 이 "로그인 만료" 가 아니다. */
 export const authApi = {
@@ -94,6 +105,31 @@ export const profileApi = {
 
   remove: (profileId: string) =>
     request<void>(`/api/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' }),
+
+  /*
+   * 합쳐진 사진 관리 (R2, 12-04 — 서버 계약 초안, VM 구현 중). 실패 코드의 화면 문구는 lib/profilePhotos.ts photoFailure.
+   */
+
+  /** 이 사람에 합쳐진 후보(사진) 목록, 감지 시각 내림차순. 404 = 남의 것·없음(옛 서버는 경로가 없어 역시 404). */
+  unknowns: (profileId: string, signal?: AbortSignal) =>
+    request<ProfileUnknown[]>(`/api/profiles/${encodeURIComponent(profileId)}/unknowns`, { signal }),
+
+  /**
+   * 사진 한 장을 이 사람에서 빼기 → 그 후보는 "후보" 탭으로 돌아가고, 엣지 인식(벡터)은 남은 사진으로 다시 만들어진다.
+   * 404 = 이 사람에 묶여 있지 않음, 409 = 마지막 남은 후보이거나 남은 후보로 인식을 만들 수 없음.
+   */
+  detach: (profileId: string, eventId: string) =>
+    request<Profile>(`/api/profiles/${encodeURIComponent(profileId)}/unknowns/${encodeURIComponent(eventId)}`, {
+      method: 'DELETE',
+    }),
+
+  /** 대표 사진 지정. 404 = 이 사람의 후보가 아님, 409 = 그 후보의 사진이 없음(지워짐). */
+  pinSnapshot: (profileId: string, eventId: string) =>
+    request<Profile>(`/api/profiles/${encodeURIComponent(profileId)}/snapshot`, { method: 'PUT', body: { eventId } }),
+
+  /** 대표 사진 지정 해제 → 가장 최근 사진이 자동으로 대표. */
+  unpinSnapshot: (profileId: string) =>
+    request<Profile>(`/api/profiles/${encodeURIComponent(profileId)}/snapshot`, { method: 'DELETE' }),
 };
 
 /** 자연어 검색 (/api/search, USER, POST 라 CSRF). 검색어는 본문으로만 보낸다 — URL 에 넣지 않는다. */

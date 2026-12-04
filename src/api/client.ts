@@ -3,14 +3,14 @@
  *
  * - 같은 출처 상대 경로 `/api/...` 만 허용 (CORS 없음, 서버 주소를 번들에 넣지 않음).
  * - 인증은 HttpOnly 쿠키(spatialcam_token) — JS 는 토큰을 보지도, 저장하지도 않는다.
- * - CSRF: `XSRF-TOKEN` 쿠키 값을 상태 변경 요청(POST·PATCH·DELETE)의 `X-XSRF-TOKEN` 헤더로 되돌려 보낸다.
+ * - CSRF: `XSRF-TOKEN` 쿠키 값을 상태 변경 요청(POST·PUT·PATCH·DELETE)의 `X-XSRF-TOKEN` 헤더로 되돌려 보낸다.
  *   403 이면 `GET /api/auth/me` 로 토큰을 새로 받고 1회만 재시도한다.
  * - 오류는 ApiError(status, detail) / NetworkError 로 통일. 401 은 등록된 핸들러(로그인 화면 전환)를 부른다.
  */
 
 import { retryAfterSeconds } from '../lib/retryAfter';
 
-export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /**
  * 서버가 응답한 오류 (RFC 9457 ProblemDetail). detail 은 텍스트로만 보관하고, type 은 같은 상태 코드의 오류를

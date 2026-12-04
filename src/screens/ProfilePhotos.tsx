@@ -1,0 +1,273 @@
+import { useCallback, useId, useRef, useState } from 'react';
+import { ApiError } from '../api/client';
+import { profileApi } from '../api/endpoints';
+import type { Profile, ProfileUnknown } from '../api/types';
+import { Dialog } from '../components/Dialog';
+import { SignedImage } from '../components/SignedImage';
+import { useToast } from '../components/Toasts';
+import { FormMessage, Spinner } from '../components/ui';
+import { isStatus } from '../lib/errors';
+import { formatDateTime } from '../lib/format';
+import { canDetach, LAST_PHOTO_NOTE, PHOTO_DONE, photoFailure, pinAction, type PhotoMutation } from '../lib/profilePhotos';
+import { useResource } from '../lib/useResource';
+import { useSingleFlight } from '../lib/useSingleFlight';
+import { useStreamRefresh } from '../realtime/StreamContext';
+import { mutationFailure, RefreshError, SIGNED_URL_REFRESH_MS } from './common';
+
+/*
+ * 등록된 사람 상세의 "합쳐진 사진" (R2, 사용자 요청 12-04 — 서버 계약 초안, lib/profilePhotos.ts).
+ * 이 사람에 합쳐진 후보 사진을 작은 격자로 보여 주고(대표 사진 표시), 누르면 크게 보기 + [대표 사진으로] [이 사람에서 빼기].
+ * 빼기는 확인 단계를 거친다(같은 대화상자 안에서 — 대화상자를 겹쳐 열지 않는다).
+ * 옛 서버(경로 없음 → 404)에서는 이 칸 전체를 숨긴다. 사람 자체가 없어진 404 는 이벤트 목록 쪽이 "찾을 수 없음" 으로 처리한다.
+ */
+
+interface Props {
+  profile: Profile;
+  /** 바꾼 뒤 상세 화면이 사람 목록(머리말 사진)·이벤트 목록을 다시 받게 */
+  onChanged: () => void;
+}
+
+export function ProfilePhotos({ profile, onChanged }: Props) {
+  const toast = useToast();
+  const profileId = profile.profileId;
+  const load = useCallback(
+    async (signal: AbortSignal): Promise<ProfileUnknown[] | null> => {
+      try {
+        return await profileApi.unknowns(profileId, signal);
+      } catch (err) {
+        if (isStatus(err, 404)) return null;
+        throw err;
+      }
+    },
+    [profileId],
+  );
+  const photos = useResource(load);
+  const [open, setOpen] = useState<ProfileUnknown | null>(null);
+  const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+
+  // 빼기·대표 변경(profile.changed — kind detached·snapshot 포함, kind 는 보지 않는다), 사진 저장(unknown.updated),
+  // 연결될 때마다, 서명 링크 만료 전 주기적으로 다시 받는다.
+  useStreamRefresh(['profile.changed', 'unknown.updated'], () => void photos.reload(), { intervalMs: SIGNED_URL_REFRESH_MS });
+
+  if (photos.state.status === 'loading') return <Spinner label="합쳐진 사진 불러오는 중" />;
+  if (photos.state.status === 'error') {
+    return (
+      <section className="pphotos" aria-labelledby={headingId}>
+        <h2 id={headingId} className="pphotos__title">
+          합쳐진 사진
+        </h2>
+        <RefreshError message={photos.state.message} onRetry={() => void photos.reload()} />
+      </section>
+    );
+  }
+  const list = photos.state.data;
+  if (list === null || list.length === 0) return null;
+
+  /** 닫은 뒤 포커스: 그 사진 버튼(남아 있으면), 아니면 칸 제목 */
+  function close(focusPhoto: boolean) {
+    const id = open?.eventId;
+    setOpen(null);
+    window.setTimeout(() => {
+      const target = focusPhoto && id ? buttons.current.get(id) : undefined;
+      (target ?? headingRef.current)?.focus();
+    }, 0);
+  }
+
+  function changed() {
+    void photos.reload();
+    onChanged();
+  }
+
+  // 열려 있는 동안 목록이 다시 오면 최신 값(대표 표시 등)으로 — 사라졌으면 열 때 값 그대로(동작은 서버가 404 로 알려 준다)
+  const current = open ? (list.find((u) => u.eventId === open.eventId) ?? open) : null;
+
+  return (
+    <section className="pphotos" aria-labelledby={headingId}>
+      <h2 id={headingId} ref={headingRef} tabIndex={-1} className="pphotos__title">
+        합쳐진 사진 <span className="pphotos__count">{list.length}장</span>
+      </h2>
+      <p className="pphotos__hint muted">
+        사진을 누르면 크게 보고, 대표 사진으로 정하거나 다른 사람이 섞였으면 이 사람에서 뺄 수 있습니다.
+      </p>
+      <RefreshError message={photos.state.refreshError} onRetry={() => void photos.reload()} />
+      <ul className="pphotos__grid">
+        {list.map((u) => (
+          <li key={u.eventId}>
+            <button
+              type="button"
+              ref={(el) => {
+                if (el) buttons.current.set(u.eventId, el);
+                else buttons.current.delete(u.eventId);
+              }}
+              className={u.representative ? 'pphotos__item pphotos__item--rep' : 'pphotos__item'}
+              aria-haspopup="dialog"
+              onClick={() => setOpen(u)}
+            >
+              <SignedImage
+                url={u.snapshotUrl}
+                alt={`${formatDateTime(u.detectedAt)} 사진${u.representative ? ' (대표 사진)' : ''}`}
+                className="pphotos__img"
+                onExpired={photos.reloadSoon}
+              />
+              {u.representative ? (
+                <span className="pphotos__badge" aria-hidden="true">
+                  대표
+                </span>
+              ) : null}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {current ? (
+        <PhotoManageDialog
+          profile={profile}
+          photo={current}
+          count={list.length}
+          onExpired={photos.reloadSoon}
+          onClose={() => close(true)}
+          onDone={(action) => {
+            toast.push(PHOTO_DONE[action], 'success');
+            close(action !== 'detach');
+            changed();
+          }}
+          onStale={(message) => {
+            toast.push(message, 'error');
+            close(false);
+            changed();
+          }}
+          onConflict={changed}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+interface DialogProps {
+  profile: Profile;
+  photo: ProfileUnknown;
+  count: number;
+  onExpired: () => void;
+  onClose: () => void;
+  onDone: (action: PhotoMutation) => void;
+  /** 이미 바뀌어 할 수 없음 — 닫고 알림 */
+  onStale: (message: string) => void;
+  /** 대화상자 안 문구로 알린 실패 — 목록만 다시 */
+  onConflict: () => void;
+}
+
+function PhotoManageDialog({ profile, photo, count, onExpired, onClose, onDone, onStale, onConflict }: DialogProps) {
+  const [step, setStep] = useState<'view' | 'confirm'>('view');
+  const [error, setError] = useState<string | null>(null);
+  const { busy, run } = useSingleFlight();
+  const lastNoteId = useId();
+  const detachable = canDetach(count);
+  const pin = pinAction(photo, profile.snapshotPinned);
+
+  function mutate(action: PhotoMutation, call: () => Promise<unknown>) {
+    setError(null);
+    void run(async () => {
+      try {
+        await call();
+        onDone(action);
+      } catch (err) {
+        const rule = err instanceof ApiError ? photoFailure(action, err.status, count) : null;
+        if (rule) {
+          if (rule.close) onStale(rule.message);
+          else {
+            setError(rule.message);
+            setStep('view');
+            onConflict();
+          }
+          return;
+        }
+        const failure = mutationFailure(err);
+        if (failure.kind === 'form') setError(failure.message);
+        else if (failure.kind === 'stale') onStale(failure.message);
+      }
+    });
+  }
+
+  if (step === 'confirm') {
+    return (
+      <Dialog title={`이 사진을 ‘${profile.name}’에서 뺄까요?`} onClose={() => setStep('view')} busy={busy}>
+        <p className="dialog__text">
+          이 사진은 <strong>‘후보’ 탭으로 돌아갑니다.</strong> 엣지 카메라의 인식 정보도 남은 사진으로 다시 만들어집니다.
+        </p>
+        {error ? <FormMessage tone="error">{error}</FormMessage> : null}
+        <div className="dialog__actions">
+          <button type="button" className="btn btn--ghost" onClick={() => setStep('view')} disabled={busy} autoFocus>
+            취소
+          </button>
+          <button
+            type="button"
+            className="btn btn--danger"
+            onClick={() => mutate('detach', () => profileApi.detach(profile.profileId, photo.eventId))}
+            disabled={busy}
+            aria-busy={busy || undefined}
+          >
+            {busy ? '빼는 중…' : '빼기'}
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title={`${profile.name}의 사진`} onClose={onClose} busy={busy} wide>
+      <figure className="photo-view">
+        <SignedImage url={photo.snapshotUrl} alt={`${profile.name} 사진`} className="photo-view__img" onExpired={onExpired} />
+        <figcaption className="photo-view__caption muted">
+          감지 {formatDateTime(photo.detectedAt)}
+          {photo.representative ? ' · 대표 사진' : ''}
+        </figcaption>
+      </figure>
+      {pin.kind === 'note' ? <p className="dialog__text pphotos__note">{pin.note}</p> : null}
+      {!detachable ? (
+        <p id={lastNoteId} className="dialog__text pphotos__note">
+          {LAST_PHOTO_NOTE}
+        </p>
+      ) : null}
+      {error ? <FormMessage tone="error">{error}</FormMessage> : null}
+      <div className="dialog__actions pphotos__actions">
+        <button
+          type="button"
+          className="btn btn--danger-ghost"
+          onClick={() => {
+            setError(null);
+            setStep('confirm');
+          }}
+          disabled={busy || !detachable}
+          aria-describedby={!detachable ? lastNoteId : undefined}
+        >
+          이 사람에서 빼기
+        </button>
+        {pin.kind === 'pin' ? (
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={() => mutate('pin', () => profileApi.pinSnapshot(profile.profileId, photo.eventId))}
+            disabled={busy}
+            aria-busy={busy || undefined}
+          >
+            대표 사진으로
+          </button>
+        ) : pin.kind === 'unpin' ? (
+          <button
+            type="button"
+            className="btn btn--secondary"
+            onClick={() => mutate('unpin', () => profileApi.unpinSnapshot(profile.profileId))}
+            disabled={busy}
+            aria-busy={busy || undefined}
+          >
+            자동 선택으로 되돌리기
+          </button>
+        ) : null}
+        <button type="button" className="btn btn--primary" onClick={onClose} disabled={busy} autoFocus>
+          닫기
+        </button>
+      </div>
+    </Dialog>
+  );
+}

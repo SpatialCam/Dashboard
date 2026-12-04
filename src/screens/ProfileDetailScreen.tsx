@@ -11,6 +11,7 @@ import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
+import { ProfilePhotos } from './ProfilePhotos';
 import { TagEditDialog } from './TagEditDialog';
 
 /** 한 번에 받는 개수와, 재조회 때 다시 받는 최대 개수 (서버 상한 200) — 피드와 같다. */
@@ -234,6 +235,17 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
           ) : null}
         </div>
       </div>
+      {profile ? (
+        <ProfilePhotos
+          key={profile.profileId}
+          profile={profile}
+          onChanged={() => {
+            // 머리말 사진(대표)·이벤트 목록(뺀 사진의 이벤트가 빠짐)을 다시 — SSE profile.changed 도 오지만 기다리지 않는다
+            void profiles.reload();
+            refreshSoon();
+          }}
+        />
+      ) : null}
       <p className="page__sub person-head__sub">{SUB}</p>
       {body}
       {editing ? (

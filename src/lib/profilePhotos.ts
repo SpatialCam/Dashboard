@@ -1,0 +1,81 @@
+import type { ProfileUnknown } from '../api/types';
+
+/*
+ * 등록된 사람 상세의 "합쳐진 사진" (R2, 사용자 요청 12-04): 사진 한 장을 이 사람에서 빼기(→ 후보 탭으로 돌아감),
+ * 대표 사진(머리말의 동그란 사진) 바꾸기. 사용자 결정: 빼는 단위 = 사진 한 장, **마지막 남은 사진은 뺄 수 없음**
+ * (사람을 지우려면 "사람 삭제"), 빼낸 후보의 "혹시 이 사람?" 제안에서 원래 사람을 숨기는 것은 서버가 한다.
+ * 이 파일은 화면 규칙만 (서버 호출·React 없음 — node:test 로 시험).
+ */
+
+/** 마지막 남은 사진은 뺄 수 없다 (서버도 409). */
+export function canDetach(count: number): boolean {
+  return count > 1;
+}
+
+export const LAST_PHOTO_NOTE = '마지막 남은 사진은 뺄 수 없습니다. 이 사람을 지우려면 ‘등록된 사람’ 목록에서 삭제해 주세요.';
+
+/** 사진 크게 보기에서 대표 사진 버튼을 어떻게 보일지. */
+export type PinAction =
+  /** 이 사진을 대표로 (PUT) */
+  | { kind: 'pin' }
+  /** 이미 사용자가 고른 대표 — 고른 것을 풀고 자동(가장 최근 사진)으로 (DELETE) */
+  | { kind: 'unpin' }
+  /** 버튼 없이 안내만 */
+  | { kind: 'note'; note: string };
+
+/**
+ * - 대표가 아닌 사진 → "대표 사진으로". 사진이 지워졌으면(snapshotUrl null) 쓸 수 없으므로 안내만.
+ * - 사용자가 고른 대표 → "자동 선택으로 되돌리기".
+ * - 자동으로 고른 대표 → 안내만.
+ * pinned 가 없으면(옛 서버) 자동으로 본다.
+ */
+export function pinAction(photo: Pick<ProfileUnknown, 'representative' | 'snapshotUrl'>, pinned: boolean | undefined): PinAction {
+  if (photo.representative) {
+    return pinned ? { kind: 'unpin' } : { kind: 'note', note: '지금 대표 사진입니다. 따로 고르지 않으면 가장 최근 사진이 쓰입니다.' };
+  }
+  if (!photo.snapshotUrl) return { kind: 'note', note: '사진 파일이 없어 대표 사진으로 쓸 수 없습니다.' };
+  return { kind: 'pin' };
+}
+
+export type PhotoMutation = 'detach' | 'pin' | 'unpin';
+
+/**
+ * 실패 → 화면 처리. null = 이 규칙에 없는 실패(공통 오류 처리 mutationFailure 로).
+ * - close: 대화상자를 닫고 토스트(사진·사람이 이미 바뀐 경우), 아니면 대화상자 안에 문구.
+ * - 어느 쪽이든 화면은 목록을 다시 받는다(다른 기기에서 먼저 바꿨을 수 있음).
+ *
+ * 409 의 두 뜻(마지막 후보 / 남은 후보로 인식을 만들 수 없음)은 서버 초안이 문구로만 구분한다 → 화면이 아는 남은 개수로 고르고,
+ * 2장 이상인데 409 면 두 경우를 함께 말한다(다른 기기에서 먼저 빼서 마지막이 됐을 수도 있음).
+ */
+export function photoFailure(
+  action: PhotoMutation,
+  status: number,
+  count: number,
+): { close: boolean; message: string } | null {
+  if (action === 'detach') {
+    if (status === 404) return { close: true, message: '이 사진은 이미 이 사람에서 빠졌습니다.' };
+    if (status === 409) {
+      return {
+        close: false,
+        message: canDetach(count)
+          ? '이 사진은 지금 뺄 수 없습니다. 남은 사진만으로는 이 사람을 알아볼 정보를 만들 수 없거나, 남은 사진이 이것뿐입니다.'
+          : LAST_PHOTO_NOTE,
+      };
+    }
+    return null;
+  }
+  if (action === 'pin') {
+    if (status === 404) return { close: true, message: '이 사진은 더 이상 이 사람의 사진이 아닙니다.' };
+    if (status === 409) return { close: false, message: '사진 파일이 없어 대표 사진으로 쓸 수 없습니다.' };
+    return null;
+  }
+  if (status === 404) return { close: true, message: '이 사람을 찾을 수 없습니다.' };
+  return null;
+}
+
+/** 성공 토스트 */
+export const PHOTO_DONE: Record<PhotoMutation, string> = {
+  detach: '사진을 이 사람에서 뺐습니다. ‘후보’ 탭에서 다시 볼 수 있습니다.',
+  pin: '대표 사진을 바꿨습니다.',
+  unpin: '대표 사진을 자동 선택(가장 최근 사진)으로 되돌렸습니다.',
+};

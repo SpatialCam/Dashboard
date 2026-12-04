@@ -1,5 +1,6 @@
 // 체류 전체 녹화(HLS) 재생 규칙 테스트 (사용자 결정 12-04, 서버 078c800). 실행: npm run test
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import type { Recording } from '../src/api/types.ts';
 import {
@@ -11,6 +12,8 @@ import {
   reachedOut,
   recordingNote,
   recordingStart,
+  resumeAfterReload,
+  validHlsPath,
   validRecording,
 } from '../src/lib/recording.ts';
 
@@ -39,6 +42,15 @@ describe('validRecording — 같은 출처 서버 경로·숫자 범위만', () 
   test('다른 출처·절대 URL·프로토콜 상대·이상한 경로는 버린다', () => {
     for (const hls of ['https://evil.example/x.m3u8', '//evil.example/api/events/a/hls/index.m3u8', '/api/events/a/b/hls/index.m3u8', '/api/events/a/hls/index.m3u8?x=1', 'javascript:alert(1)']) {
       assert.equal(validRecording({ ...ended, hls }), null, hls);
+    }
+  });
+
+  test('경로 벗어나기(.. · 인코딩된 / \ .)·백슬래시는 거부, camera_id 의 . : 와 퍼센트 인코딩은 받는다 (검토 nit)', () => {
+    for (const id of ['..', '.', '%2F%2F', '%2f', '%5C', '%2e%2e', 'a\b', 'a b', '']) {
+      assert.equal(validHlsPath(`/api/events/${id}/hls/index.m3u8`), false, id);
+    }
+    for (const id of ['cam.1:a-1733-42', 'cam.1%3Aa-1733-42', 'garage-1-2', 'a..b']) {
+      assert.equal(validHlsPath(`/api/events/${id}/hls/index.m3u8`), true, id);
     }
   });
 
@@ -83,10 +95,53 @@ describe('needsReload — 재조회 반영 (서버 검토 12-04)', () => {
     assert.equal(needsReload(live, { ...live, live: false, outSec: 300 }), true);
   });
 
+  test('끝남 → live(같은 주소, 드묾)도 다시 불러옴', () => {
+    assert.equal(needsReload(ended, { ...ended, live: true, outSec: null }), true);
+  });
+
   test('live 그대로(조각만 늘어남)·끝난 체류의 값 변화는 그대로 이어 재생', () => {
     assert.equal(needsReload(live, { ...live }), false);
     assert.equal(needsReload(ended, { ...ended, outSec: 320 }), false);
     assert.equal(needsReload(ended, { ...ended, inSec: 10 }), false);
+  });
+});
+
+describe('resumeAfterReload — 다시 불러온 뒤 이어 갈 곳 (검토 S3)', () => {
+  test('보던 위치에서, 재생 중이었으면 이어서 재생', () => {
+    assert.deepEqual(resumeAfterReload(ended, 100, true), { at: 100, play: true });
+    assert.deepEqual(resumeAfterReload(live, 100, false), { at: 100, play: false });
+  });
+
+  test('위치를 모르면 처음 규칙(null)', () => {
+    assert.deepEqual(resumeAfterReload(ended, 0, true), { at: null, play: true });
+    assert.deepEqual(resumeAfterReload(ended, Number.NaN, false), { at: null, play: false });
+  });
+
+  test('live → 끝남인데 이미 outSec 이상(라이브 끝)을 보던 중이면 outSec 에 두고 멈춤 — inSec 으로 튀지 않게', () => {
+    assert.deepEqual(resumeAfterReload(ended, 330, true), { at: 312, play: false });
+    assert.deepEqual(resumeAfterReload(ended, 311.97, true), { at: 312, play: false });
+  });
+});
+
+describe('RecordingPlayer 소스 — 라이브 시작·오류 정리·401 (검토 M1·S1·S2)', () => {
+  const player = readFileSync(new URL('../src/components/RecordingPlayer.tsx', import.meta.url), 'utf8');
+
+  test('진행 중이면 첫 LEVEL_LOADED 에서 liveSyncPosition 으로 startLoad (EXT-X-START 무시)', () => {
+    assert.ok(player.includes('instance.once(Hls.Events.LEVEL_LOADED'));
+    assert.ok(player.includes('instance.startLoad(sync)'));
+    assert.ok(player.includes("start ?? (live ? nativeLiveEdge(video) : null)"), 'Safari 는 loadedmetadata 에서 라이브 끝');
+  });
+
+  test('치명 오류·만료는 teardown(hls.destroy + src 정리) 뒤에 오류 화면', () => {
+    const fail = player.slice(player.indexOf('function fail()'), player.indexOf('function onMetadata()'));
+    assert.ok(fail.indexOf('teardown()') < fail.indexOf("setStatus({ kind: 'error' })"));
+    assert.ok(player.includes('hls?.destroy();'));
+  });
+
+  test('hls.js 401 과 Safari 오류 후 me 401 은 로그인 화면 경로(notifyUnauthorized)', () => {
+    assert.ok(player.includes('data.response?.code === 401'));
+    assert.ok(player.includes('isStatus(err, 401) ? expired() : fail()'));
+    assert.ok(player.includes('notifyUnauthorized()'));
   });
 });
 

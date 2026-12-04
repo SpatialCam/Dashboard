@@ -67,6 +67,13 @@ export function setUnauthorizedHandler(handler: () => void): void {
   unauthorizedHandler = handler;
 }
 
+/**
+ * 요청 함수 밖에서 401 을 알게 됐을 때(재생 목록·영상 조각을 hls.js·브라우저가 직접 받는 경우) 같은 로그인 화면 경로로 보낸다.
+ */
+export function notifyUnauthorized(): void {
+  unauthorizedHandler();
+}
+
 /** 서버가 준 CSRF 쿠키 값 (JS 로 읽기만 한다 — 쓰지 않는다). */
 function readCsrfToken(): string | null {
   for (const part of document.cookie.split(';')) {

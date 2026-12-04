@@ -344,6 +344,21 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
   /** 체류 전체 녹화(서버 recording). 있으면 이벤트 클립 대신 — 오류 때 "이벤트 영상으로 보기" 로 클립으로 돌아갈 수 있다 */
   const rec = validRecording(e.recording);
   const [useClip, setUseClip] = useState(false);
+  /** 전환 버튼을 누르면 그 버튼이 사라지므로 새로 보이는 쪽으로 포커스 (검토 S4) */
+  const [focusTo, setFocusTo] = useState<'recording' | 'toggle' | null>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // 다른 이벤트를 보이면 녹화/클립 선택을 처음으로 (검토 nit)
+  const [shownId, setShownId] = useState(e.eventId);
+  if (shownId !== e.eventId) {
+    setShownId(e.eventId);
+    setUseClip(false);
+    setFocusTo(null);
+  }
+  useEffect(() => {
+    if (focusTo !== 'toggle') return;
+    toggleRef.current?.focus();
+    setFocusTo(null);
+  }, [focusTo]);
   return (
     <>
       <p className="evd__meta">
@@ -356,12 +371,32 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
       {photoOnly ? (
         <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
       ) : rec && !useClip ? (
-        <RecordingPlayer rec={rec} leaving={isLeaving(e)} onFallback={e.clip ? () => setUseClip(true) : null} />
+        <RecordingPlayer
+          rec={rec}
+          leaving={isLeaving(e)}
+          autoFocus={focusTo === 'recording'}
+          onFallback={
+            e.clip
+              ? () => {
+                  setUseClip(true);
+                  setFocusTo('toggle');
+                }
+              : null
+          }
+        />
       ) : (
         <>
           {rec ? (
             <p className="evd__via">
-              <button type="button" className="btn btn--ghost btn--small" onClick={() => setUseClip(false)}>
+              <button
+                ref={toggleRef}
+                type="button"
+                className="btn btn--ghost btn--small"
+                onClick={() => {
+                  setUseClip(false);
+                  setFocusTo('recording');
+                }}
+              >
                 체류 전체 영상으로
               </button>
             </p>

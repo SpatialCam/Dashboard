@@ -20,8 +20,19 @@ export function choosePlayer(canPlayNative: string, hlsSupported: boolean): Play
   return hlsSupported ? 'hlsjs' : 'none';
 }
 
-/** 재생 목록 주소는 같은 출처의 서버 경로만 받는다 — 절대 URL·다른 출처·프로토콜 상대(//) 는 쓰지 않는다 */
-const HLS_PATH = /^\/api\/events\/[^/?#]+\/hls\/index\.m3u8$/;
+/**
+ * 재생 목록 주소는 같은 출처의 서버 경로만 받는다 — 절대 URL·다른 출처·프로토콜 상대(//) 는 쓰지 않는다.
+ * event_id = "<camera_id>-<숫자>-<숫자>", camera_id 는 [A-Za-z0-9._:-] (서버 검토 12-04) → 퍼센트 인코딩 여부와 관계없이
+ * 받을 문자 집합으로 좁히고, 경로를 벗어날 수 있는 "."·".." 세그먼트와 인코딩된 / \ . (%2F %5C %2E)는 거부한다.
+ */
+const HLS_PATH = /^\/api\/events\/([A-Za-z0-9._:~%-]+)\/hls\/index\.m3u8$/;
+
+export function validHlsPath(path: string): boolean {
+  const m = HLS_PATH.exec(path);
+  if (!m) return false;
+  const id = m[1] ?? '';
+  return id !== '.' && id !== '..' && !/%(2f|5c|2e)/i.test(id);
+}
 
 /**
  * 서버 값 → 쓸 수 있는 녹화 또는 null(지금처럼 이벤트 클립). 이상한 값은 버린다.
@@ -30,7 +41,7 @@ const HLS_PATH = /^\/api\/events\/[^/?#]+\/hls\/index\.m3u8$/;
 export function validRecording(raw: unknown): Recording | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  if (typeof r.hls !== 'string' || !HLS_PATH.test(r.hls)) return null;
+  if (typeof r.hls !== 'string' || !validHlsPath(r.hls)) return null;
   if (typeof r.live !== 'boolean') return null;
   if (typeof r.inSec !== 'number' || !Number.isFinite(r.inSec) || r.inSec < 0) return null;
   if (r.live) return { hls: r.hls, live: true, inSec: r.inSec, outSec: null };
@@ -55,23 +66,37 @@ export function leaveMomentSec(rec: Recording): number | null {
   return Math.max(rec.inSec, rec.outSec - LEAVE_LEAD_SEC);
 }
 
+/** outSec 에 닿았다고 보는 여유 (초) */
+const OUT_EPS = 0.05;
+
 /** 끝난 체류에서 재생이 outSec 에 닿았는가 (멈출 때). 진행 중이면 언제나 false */
 export function reachedOut(rec: Recording, currentTime: number): boolean {
-  return !rec.live && rec.outSec !== null && Number.isFinite(currentTime) && currentTime >= rec.outSec - 0.05;
+  return !rec.live && rec.outSec !== null && Number.isFinite(currentTime) && currentTime >= rec.outSec - OUT_EPS;
+}
+
+/**
+ * 재생 목록을 다시 불러온 뒤 이어 갈 위치와 자동 재생 여부.
+ * - 위치를 모르면(0·NaN) 처음 규칙(recordingStart)으로 — at null.
+ * - 끝난 체류로 바뀌었는데 이미 outSec 이상을 보고 있었으면(라이브 끝을 보던 중) outSec 에 두고 멈춘다 —
+ *   자동 재생하면 onPlay 가 "끝에서 다시 재생 = 처음부터" 로 보고 inSec 으로 되돌린다 (검토 S3).
+ */
+export function resumeAfterReload(next: Recording, currentTime: number, playing: boolean): { at: number | null; play: boolean } {
+  if (!Number.isFinite(currentTime) || currentTime <= 0) return { at: null, play: playing };
+  if (reachedOut(next, currentTime)) return { at: next.outSec, play: false };
+  return { at: currentTime, play: playing };
 }
 
 /**
  * 재조회로 녹화 값이 바뀌었을 때 재생 목록을 다시 불러와야 하는가 (서버 검토 12-04):
  * - 재생 목록 주소가 바뀜
  * - 진행 중(live)이던 체류의 inSec 이 바뀜(드물게 창 시작이 앞당겨짐)
- * - 진행 중 → 끝남(live=false, outSec 생김) — 끝(ENDLIST)과 멈출 위치를 확실히 반영
+ * - 진행 중 ↔ 끝남(live 가 바뀜) — 끝(ENDLIST)과 멈출 위치를 확실히 반영. 끝남 → 진행 중은 드물다
  * 끝난 체류의 outSec 만 바뀌는 등 나머지는 다시 불러오지 않는다(멈춤 판단은 최신 값을 읽는다).
- * 다시 불러올 때 재생 위치는 이어 간다(RecordingPlayer).
+ * 다시 불러올 때 재생 위치는 resumeAfterReload 로 이어 간다(RecordingPlayer).
  */
 export function needsReload(prev: Recording, next: Recording): boolean {
-  if (prev.hls !== next.hls) return true;
-  if (!prev.live) return false;
-  return !next.live || prev.inSec !== next.inSec;
+  if (prev.hls !== next.hls || prev.live !== next.live) return true;
+  return prev.live && prev.inSec !== next.inSec;
 }
 
 /** 영상 아래 안내 문구 */

@@ -8,9 +8,10 @@ import { eventSeekTarget, playbackNote, playbackStart, shouldRetrySeek } from '.
 import { useSignedSrc } from '../lib/useSignedSrc';
 
 /*
- * 이벤트 카드 1장 (피드·사람별 목록·검색 공용 — 사용자 요청 D2, 12-04 에 compact 가로형 행으로 줄임).
- * 카드 = 왼쪽 작은 썸네일(16:9, 100×56) · 오른쪽 종류와 주체(사람 이름·동물 종류) / 설명 1줄(말줄임) / 시각과 카메라.
- * 크기 기준은 "등록된 사람" 목록 행(사용자: "그 크기가 적당해"). 카드 전체가 버튼 하나다.
+ * 이벤트 카드 1장 (피드·사람별 목록·검색 공용, 그리드 카드 — 사용자 요청 D2, 12-04).
+ * 카드 = 썸네일(16:9) · 종류와 주체(사람 이름·동물 종류) · 설명 2줄(말줄임) · "함께:" 1줄 · 시각과 카메라. 카드 전체가 버튼 하나다.
+ * 12-04 저녁 사용자 결정: 한때 가로형 행(308ec5f)으로 줄였다가 이 그리드로 되돌림. 카드 높이가 내용에 따라 늘지 않게
+ * 글자 줄은 모두 말줄임으로 묶는다 — 전문은 대화상자에.
  * 누르면 대화상자로 영상(감지 시점부터 재생) — 처음 보는 사람은 사진 —, "함께: …"(설명 문장이 동반 대상을 담으면 생략),
  * 설명 전문, 고칠 수 있는 종류는 "설명 고치기". 그리드에서는 제자리 펼침이 행 높이를 흔들어서 대화상자로 바꿨다.
  * 서버 데이터는 텍스트로만 렌더하고, 영상·포스터·사진 주소는 useSignedSrc(http·https 만, 만료 시 onExpired 1회)를 거친다.
@@ -88,27 +89,29 @@ export function EventCard({
 
   return (
     <li className={`evc evc--${info.tone}${highlight ? ' evc--unread' : ''}`}>
-      {/* 행 모양은 "등록된 사람" 목록 행(.list__item)을 그대로 쓴다 — 같은 테두리·여백·높이 감각 (12-04 compact) */}
       <button
         ref={buttonRef}
         type="button"
-        className="list__item evc__button"
+        className="evc__button"
         data-event-id={e.eventId}
         aria-haspopup="dialog"
         onClick={onToggle}
       >
         <span className="evc__media">
           <CardThumbnail event={e} icon={info.icon} onExpired={onExpired} />
-          {e.clip ? (
-            <span className="evc__kind">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M8 5v14l11-7L8 5Z" />
-              </svg>
-              <span className="visually-hidden">영상</span>
-            </span>
-          ) : photoOnly && e.snapshotUrl ? (
-            <span className="evc__kind">사진</span>
-          ) : null}
+          <span className="evc__badges">
+            {highlight ? <span className="pill pill--new">새 이벤트</span> : <span />}
+            {e.clip ? (
+              <span className="evc__kind">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8 5v14l11-7L8 5Z" />
+                </svg>
+                영상
+              </span>
+            ) : photoOnly && e.snapshotUrl ? (
+              <span className="evc__kind">사진</span>
+            ) : null}
+          </span>
         </span>
         <span className="evc__body">
           <span className="evc__title">
@@ -119,16 +122,13 @@ export function EventCard({
             </span>
             <span className="evc__type">{info.label}</span>
             {subject ? <span className="evc__subject">· {subject}</span> : null}
-            {highlight ? <span className="pill pill--new evc__new">새 이벤트</span> : null}
           </span>
-          {e.description ? (
-            <span className="evc__desc">{e.description}</span>
-          ) : companions ? (
-            <span className="evc__desc">함께: {companions}</span>
-          ) : null}
+          {e.description ? <span className="evc__desc">{e.description}</span> : null}
+          {/* "함께:" 는 설명과 따로 1줄(말줄임) — 설명 문장이 동반 대상을 담으면 companionsLine 이 null (사용자 결정 B) */}
+          {companions ? <span className="evc__with">함께: {companions}</span> : null}
           <span className="evc__meta">
-            <span className="evc__time">{time}</span>
-            <span className="evc__camera mono">{e.cameraId}</span>
+            <span>{time}</span>
+            <span className="mono">{e.cameraId}</span>
           </span>
         </span>
       </button>
@@ -173,7 +173,7 @@ export function EventCard({
 }
 
 /**
- * 카드 썸네일. 링크가 없거나 불러오지 못하면 같은 100×56 자리에 종류 아이콘과 짧은 문구(영상 도착 전 등)를 둔다.
+ * 카드 썸네일. 링크가 없거나 불러오지 못하면 같은 16:9 자리에 종류 아이콘과 문구(영상 도착 전 등)를 둔다.
  * 장식이 아니라 내용이지만, 카드 버튼의 글자가 같은 정보를 담으므로 alt 는 비운다(화면 낭독기가 두 번 읽지 않게).
  */
 function CardThumbnail({ event, icon, onExpired }: { event: FeedEvent; icon: string; onExpired: () => void }) {

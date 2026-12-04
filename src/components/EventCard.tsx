@@ -89,7 +89,14 @@ export function EventCard({
   return (
     <li className={`evc evc--${info.tone}${highlight ? ' evc--unread' : ''}`}>
       {/* 행 모양은 "등록된 사람" 목록 행(.list__item)을 그대로 쓴다 — 같은 테두리·여백·높이 감각 (12-04 compact) */}
-      <button ref={buttonRef} type="button" className="list__item evc__button" aria-haspopup="dialog" onClick={onToggle}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="list__item evc__button"
+        data-event-id={e.eventId}
+        aria-haspopup="dialog"
+        onClick={onToggle}
+      >
         <span className="evc__media">
           <CardThumbnail event={e} icon={info.icon} onExpired={onExpired} />
           {e.clip ? (
@@ -142,7 +149,16 @@ export function EventCard({
           </div>
           <div className="dialog__actions">
             {onEditDescription && isTaggable(e.type) ? (
-              <button type="button" className="btn btn--secondary" onClick={onEditDescription}>
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={() => {
+                  // 대화상자를 겹쳐 열지 않는다(검토 A1): 이 대화상자를 닫고 설명 고치기를 연다.
+                  // 고치기가 닫히면 TagEditDialog 가 이 카드(없으면 정해진 대체 대상)로 포커스를 돌려준다 (lib/focusCard.ts)
+                  onToggle();
+                  onEditDescription();
+                }}
+              >
                 설명 고치기
               </button>
             ) : null}

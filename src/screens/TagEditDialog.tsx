@@ -1,9 +1,10 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { eventApi } from '../api/endpoints';
 import type { FeedEvent } from '../api/types';
 import { MAX_TAG_LENGTH, tagUnchanged } from '../lib/eventKinds';
 import { textLength, textProblem } from '../lib/searchFormat';
 import { isStatus } from '../lib/errors';
+import { focusEventCard } from '../lib/focusCard';
 import { useSingleFlight } from '../lib/useSingleFlight';
 import { mutationFailure } from './common';
 import { Dialog } from '../components/Dialog';
@@ -39,6 +40,10 @@ export function TagEditDialog({ event, onClose, onDone, onStale }: Props) {
   const [draft, setDraft] = useState(event.description ?? '');
   const [error, setError] = useState<string | null>(null);
   const { busy, run, locked } = useSingleFlight();
+
+  // 닫힐 때(취소·저장·404 로 항목이 빠짐 모두) 그 카드로 포커스 — 이벤트 대화상자는 열 때 이미 닫았다 (검토 A1)
+  const eventId = event.eventId;
+  useEffect(() => () => focusEventCard(eventId), [eventId]);
 
   // 서버처럼 NFC 로 센다(검토 S2 — 조합형 한글 붙여넣기). 보내는 값은 그대로 (textLength)
   const length = textLength(draft);

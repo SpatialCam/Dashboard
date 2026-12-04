@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { profileApi } from '../api/endpoints';
 import type { Profile, ProfileUnknown } from '../api/types';
@@ -16,7 +16,7 @@ import { useStreamRefresh } from '../realtime/StreamContext';
 import { mutationFailure, RefreshError, SIGNED_URL_REFRESH_MS } from './common';
 
 /*
- * 등록된 사람 상세의 "합쳐진 사진" (R2, 사용자 요청 12-04 — 서버 계약 초안, lib/profilePhotos.ts).
+ * 등록된 사람 상세의 "합쳐진 사진" (R2, 사용자 요청 12-04 — 서버 R2 묶음으로 계약 확정, lib/profilePhotos.ts).
  * 이 사람에 합쳐진 후보 사진을 작은 격자로 보여 주고(대표 사진 표시), 누르면 크게 보기 + [대표 사진으로] [이 사람에서 빼기].
  * 빼기는 확인 단계를 거친다(같은 대화상자 안에서 — 대화상자를 겹쳐 열지 않는다).
  * 옛 서버(경로 없음 → 404)에서는 이 칸 전체를 숨긴다. 사람 자체가 없어진 404 는 이벤트 목록 쪽이 "찾을 수 없음" 으로 처리한다.
@@ -44,13 +44,30 @@ export function ProfilePhotos({ profile, onChanged }: Props) {
   );
   const photos = useResource(load);
   const [open, setOpen] = useState<ProfileUnknown | null>(null);
+  /** 방금 뺀 사진 — 다음 목록이 올 때까지 바로 숨긴다(낙관적 제거). 새 목록이 오면 비운다 */
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const data = photos.state.status === 'ready' ? photos.state.data : undefined;
 
   // 빼기·대표 변경(profile.changed — kind detached·snapshot 포함, kind 는 보지 않는다), 사진 저장(unknown.updated),
   // 연결될 때마다, 서명 링크 만료 전 주기적으로 다시 받는다.
   useStreamRefresh(['profile.changed', 'unknown.updated'], () => void photos.reload(), { intervalMs: SIGNED_URL_REFRESH_MS });
+
+  // 빼기 성공 뒤의 재조회는 그 전 요청을 취소하므로(useResource), 새로 온 목록은 빼기 이후의 서버 상태다
+  useEffect(() => {
+    setHidden((prev) => (prev.size === 0 ? prev : new Set()));
+  }, [data]);
+
+  // 대화상자가 열린 채 이 칸이 사라지면(사람 삭제·사진이 모두 빠짐 — 다른 기기) 말없이 사라지지 않게 닫고 알린다 (검토 S1)
+  const vanished = data === null || (data !== undefined && data.length === 0);
+  useEffect(() => {
+    if (vanished && open) {
+      setOpen(null);
+      toast.push('이 사람의 사진이 다른 곳에서 바뀌어 창을 닫았습니다.', 'error');
+    }
+  }, [vanished, open, toast]);
 
   if (photos.state.status === 'loading') return <Spinner label="합쳐진 사진 불러오는 중" />;
   if (photos.state.status === 'error') {
@@ -63,8 +80,10 @@ export function ProfilePhotos({ profile, onChanged }: Props) {
       </section>
     );
   }
-  const list = photos.state.data;
-  if (list === null || list.length === 0) return null;
+  const all = photos.state.data;
+  if (all === null) return null;
+  const list = hidden.size === 0 ? all : all.filter((u) => !hidden.has(u.eventId));
+  if (list.length === 0) return null;
 
   /** 닫은 뒤 포커스: 그 사진 버튼(남아 있으면), 아니면 칸 제목 */
   function close(focusPhoto: boolean) {
@@ -130,6 +149,10 @@ export function ProfilePhotos({ profile, onChanged }: Props) {
           onClose={() => close(true)}
           onDone={(action) => {
             toast.push(PHOTO_DONE[action], 'success');
+            if (action === 'detach') {
+              const id = current.eventId;
+              setHidden((prev) => new Set(prev).add(id));
+            }
             close(action !== 'detach');
             changed();
           }}
@@ -158,27 +181,59 @@ interface DialogProps {
   onConflict: () => void;
 }
 
-function PhotoManageDialog({ profile, photo, count, onExpired, onClose, onDone, onStale, onConflict }: DialogProps) {
+interface Frozen {
+  photo: ProfileUnknown;
+  count: number;
+  pinned: boolean | undefined;
+}
+
+function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpired, onClose, onDone, onStale, onConflict }: DialogProps) {
   const [step, setStep] = useState<'view' | 'confirm'>('view');
   const [error, setError] = useState<string | null>(null);
+  /**
+   * 요청 중에는 누른 순간의 사진·개수·대표 지정 여부로 그린다 — 자기 요청의 SSE 재조회가 응답보다 먼저 오면
+   * 대표 표시·"마지막 사진" 안내가 잠깐 틀리게 번쩍이므로 (검토 S2). 실패하면 풀어 최신 값으로.
+   */
+  const [frozen, setFrozen] = useState<Frozen | null>(null);
+  /** 확인 단계에서 취소하면 "이 사람에서 빼기" 로 포커스를 돌려준다 */
+  const [refocusDetach, setRefocusDetach] = useState(false);
+  const detachRef = useRef<HTMLButtonElement>(null);
   const { busy, run } = useSingleFlight();
   const lastNoteId = useId();
+  const photo = frozen?.photo ?? livePhoto;
+  const count = frozen?.count ?? liveCount;
+  const pinned = frozen ? frozen.pinned : profile.snapshotPinned;
   const detachable = canDetach(count);
-  const pin = pinAction(photo, profile.snapshotPinned);
+  const pin = pinAction(photo, pinned);
+
+  useEffect(() => {
+    if (step === 'view' && refocusDetach) {
+      setRefocusDetach(false);
+      detachRef.current?.focus();
+    }
+  }, [step, refocusDetach]);
+
+  function backToView() {
+    setStep('view');
+    setRefocusDetach(true);
+  }
 
   function mutate(action: PhotoMutation, call: () => Promise<unknown>) {
     setError(null);
+    const at: Frozen = { photo, count, pinned };
     void run(async () => {
+      setFrozen(at);
       try {
         await call();
         onDone(action);
       } catch (err) {
-        const rule = err instanceof ApiError ? photoFailure(action, err.status, count, err.type) : null;
+        setFrozen(null);
+        const rule = err instanceof ApiError ? photoFailure(action, err.status, at.count, err.type) : null;
         if (rule) {
           if (rule.close) onStale(rule.message);
           else {
             setError(rule.message);
-            setStep('view');
+            if (action === 'detach') backToView();
             onConflict();
           }
           return;
@@ -192,13 +247,16 @@ function PhotoManageDialog({ profile, photo, count, onExpired, onClose, onDone, 
 
   if (step === 'confirm') {
     return (
-      <Dialog title={`이 사진을 ‘${profile.name}’에서 뺄까요?`} onClose={() => setStep('view')} busy={busy}>
+      <Dialog title={`이 사진을 ‘${profile.name}’에서 뺄까요?`} onClose={backToView} busy={busy}>
         <p className="dialog__text">
           이 사진은 <strong>‘후보’ 탭으로 돌아갑니다.</strong> 엣지 카메라의 인식 정보도 남은 사진으로 다시 만들어집니다.
         </p>
+        {photo.representative ? (
+          <p className="dialog__text">지금 대표 사진입니다. 빼면 대표 사진이 다른 사진으로 바뀝니다.</p>
+        ) : null}
         {error ? <FormMessage tone="error">{error}</FormMessage> : null}
         <div className="dialog__actions">
-          <button type="button" className="btn btn--ghost" onClick={() => setStep('view')} disabled={busy} autoFocus>
+          <button type="button" className="btn btn--ghost" onClick={backToView} disabled={busy} autoFocus>
             취소
           </button>
           <button
@@ -238,6 +296,7 @@ function PhotoManageDialog({ profile, photo, count, onExpired, onClose, onDone, 
       {error ? <FormMessage tone="error">{error}</FormMessage> : null}
       <div className="dialog__actions pphotos__actions">
         <button
+          ref={detachRef}
           type="button"
           className="btn btn--danger-ghost"
           onClick={() => {

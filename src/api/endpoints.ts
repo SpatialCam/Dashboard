@@ -107,7 +107,7 @@ export const profileApi = {
     request<void>(`/api/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' }),
 
   /*
-   * 합쳐진 사진 관리 (R2, 12-04 — 서버 계약 초안, VM 구현 중). 실패 코드의 화면 문구는 lib/profilePhotos.ts photoFailure.
+   * 합쳐진 사진 관리 (R2, 12-04 — 서버 R2 묶음으로 확정, 409 는 ProblemDetail type). 실패 코드의 화면 문구는 lib/profilePhotos.ts photoFailure.
    */
 
   /** 이 사람에 합쳐진 후보(사진) 목록, 감지 시각 내림차순. 404 = 남의 것·없음(옛 서버는 경로가 없어 역시 404). */

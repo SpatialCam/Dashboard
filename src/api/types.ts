@@ -86,13 +86,13 @@ export interface Profile {
   createdAt: string;
   updatedAt: string;
   /**
-   * 대표 사진을 사용자가 정했는가 (R2, 12-04 서버 초안). false = 가장 최근 사진이 자동으로 대표. 옛 서버는 필드 없음 = false 로 본다.
+   * 대표 사진을 사용자가 정했는가 (R2, 12-04 서버 확정). false = 가장 최근 사진이 자동으로 대표. 옛 서버는 필드 없음 = false 로 본다.
    */
   snapshotPinned?: boolean;
 }
 
 /**
- * GET /api/profiles/{id}/unknowns — 이 사람에 합쳐진 후보(사진 한 장 = 감지 한 번). 감지 시각 내림차순 (R2, 12-04 서버 초안).
+ * GET /api/profiles/{id}/unknowns — 이 사람에 합쳐진 후보(사진 한 장 = 감지 한 번). 감지 시각 내림차순 (R2, 12-04 서버 확정).
  * snapshotUrl 은 10분 서명 링크, 사진이 지워졌거나 서명 실패면 null. representative = 지금 머리말에 쓰이는 대표 사진.
  */
 export interface ProfileUnknown {

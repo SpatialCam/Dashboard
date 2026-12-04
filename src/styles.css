@@ -1673,23 +1673,38 @@ input {
   gap: 8px;
 }
 
-/* 자리 떠남의 머문 시간 — 썸네일 왼쪽 아래(영상 길이 표시처럼), 카드 높이를 늘리지 않는다 (12-04) */
-.evc__dwell {
+/*
+ * 썸네일 왼쪽 아래 꼬리표(영상 길이 표시처럼) — 카드 높이를 늘리지 않는다 (12-04):
+ * 자리 떠남의 머문 시간 "12분 머묾", 이동이 접힌 체류 시작의 "이동 후"(서버 6bbeca4).
+ */
+.evc__chips {
   position: absolute;
   left: 10px;
   bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+}
+
+.evc__chip {
   padding: 2px 8px;
   border-radius: 999px;
   background: rgb(0 0 0 / 72%);
   color: #fff;
   font-size: 0.75rem;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 @media (max-width: 559px) {
-  .evc__dwell {
+  .evc__chips {
     left: 6px;
     bottom: 6px;
+    max-width: calc(100% - 12px);
+  }
+
+  .evc__chip {
     padding: 1px 6px;
     font-size: 0.68rem;
   }
@@ -1914,6 +1929,11 @@ input {
   margin: 0;
   color: var(--text-muted);
   font-size: 0.9rem;
+}
+
+/* 접힌 이동 장면으로 가기·돌아가기 (서버 6bbeca4 arrivedVia) */
+.evd__via {
+  margin: 0;
 }
 
 .evd__with,

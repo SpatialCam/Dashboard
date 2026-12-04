@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { eventApi } from '../api/endpoints';
 import type { Clip, FeedEvent } from '../api/types';
 import {
   cardThumb,
@@ -12,6 +13,7 @@ import {
 } from '../lib/eventKinds';
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
+import { errorMessage, isStatus } from '../lib/errors';
 import { formatDateTime, formatShortDateTime } from '../lib/format';
 import {
   DETECT_WORDS,
@@ -100,7 +102,6 @@ export function EventCard({
   const photoOnly = !e.clip && isPhotoOnly(e.type);
   // 서버 렌더러 문장이 동반 대상을 이미 담으면 "함께:" 줄은 숨긴다 (companionsLine, 사용자 결정 B)
   const companions = companionsLine(e);
-  const time = formatDateTime(e.occurredAt);
   /** 자리 떠남이면 "12분 머묾" (서버 dwellSec 이 있을 때만) */
   const dwell = leavingDwell(e);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -136,7 +137,13 @@ export function EventCard({
               <span className="evc__kind">사진</span>
             ) : null}
           </span>
-          {dwell ? <span className="evc__dwell">{dwell}</span> : null}
+          {dwell || e.arrivedVia ? (
+            <span className="evc__chips">
+              {/* 같은 도착의 "이동해 멈춤" 이 이 카드에 접혔다 (서버 6bbeca4) — 장면은 대화상자에서 연다 */}
+              {e.arrivedVia ? <span className="evc__chip">이동 후</span> : null}
+              {dwell ? <span className="evc__chip">{dwell}</span> : null}
+            </span>
+          ) : null}
         </span>
         <span className="evc__body">
           <span className="evc__title">
@@ -158,48 +165,185 @@ export function EventCard({
         </span>
       </button>
       {open ? (
-        <Dialog title={info.label} wide onClose={close}>
-          <div className="evd">
-            <p className="evd__meta">
-              {time}
-              {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
-            </p>
-            {dwell ? <p className="evd__with">머문 시간: {formatDwell(e.dwellSec)}</p> : null}
-            {companions ? <p className="evd__with">함께: {companions}</p> : null}
-            {e.description ? <p className="evd__desc">{e.description}</p> : null}
-            {photoOnly ? (
-              <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
-            ) : (
-              <ClipPanel
-                clip={e.clip}
-                onExpired={onExpired}
-                pendingNote={clipPendingNote}
-                words={isLeaving(e) ? LEAVE_WORDS : DETECT_WORDS}
-              />
-            )}
-          </div>
-          <div className="dialog__actions">
-            {onEditDescription && isTaggable(e.type) ? (
-              <button
-                type="button"
-                className="btn btn--secondary"
-                onClick={() => {
+        <EventDialog
+          event={e}
+          onClose={close}
+          onExpired={onExpired}
+          clipPendingNote={clipPendingNote}
+          onEditDescription={
+            onEditDescription && isTaggable(e.type)
+              ? () => {
                   // 대화상자를 겹쳐 열지 않는다(검토 A1): 이 대화상자를 닫고 설명 고치기를 연다.
                   // 고치기가 닫히면 TagEditDialog 가 이 카드(없으면 정해진 대체 대상)로 포커스를 돌려준다 (lib/focusCard.ts)
                   onToggle();
                   onEditDescription();
-                }}
-              >
-                설명 고치기
-              </button>
-            ) : null}
-            <button type="button" className="btn btn--primary" onClick={close}>
-              닫기
-            </button>
-          </div>
-        </Dialog>
+                }
+              : undefined
+          }
+        />
       ) : null}
     </li>
+  );
+}
+
+type ViaState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'notFound' }
+  | { status: 'ready'; event: FeedEvent };
+
+/**
+ * 카드 대화상자. 체류 시작에 "이동해 멈춤" 이 접혀 있으면(arrivedVia) [도착 전 이동 장면 보기] 로 같은 대화상자 안에서
+ * 그 장면(GET /api/events/{id})을 보여 주고 [돌아가기] 로 돌아온다 — 대화상자를 겹쳐 열지 않는다(검토 A1 과 같은 규칙).
+ * 이동 장면에는 "설명 고치기" 를 두지 않는다(카드의 설명 고치기는 이 카드 이벤트에 묶여 있다).
+ */
+function EventDialog({
+  event: e,
+  onClose,
+  onExpired,
+  clipPendingNote,
+  onEditDescription,
+}: {
+  event: FeedEvent;
+  onClose: () => void;
+  onExpired: () => void;
+  clipPendingNote: string;
+  onEditDescription?: () => void;
+}) {
+  const [step, setStep] = useState<'main' | 'via'>('main');
+  const [via, setVia] = useState<ViaState>({ status: 'loading' });
+  /** 다시 받기(오류 재시도·서명 링크 만료) 신호 */
+  const [viaTry, setViaTry] = useState(0);
+  const [refocus, setRefocus] = useState<'via' | 'back' | null>(null);
+  const viaButtonRef = useRef<HTMLButtonElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const viaId = e.arrivedVia?.eventId ?? null;
+
+  useEffect(() => {
+    if (step !== 'via' || !viaId) return;
+    const ctrl = new AbortController();
+    setVia((prev) => (prev.status === 'ready' && viaTry > 0 ? prev : { status: 'loading' }));
+    eventApi
+      .get(viaId, ctrl.signal)
+      .then((event) => setVia({ status: 'ready', event }))
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted || isStatus(err, 401)) return;
+        if (isStatus(err, 404)) setVia({ status: 'notFound' });
+        else setVia({ status: 'error', message: errorMessage(err) });
+      });
+    return () => ctrl.abort();
+  }, [step, viaId, viaTry]);
+
+  useEffect(() => {
+    if (refocus === 'via' && step === 'main') viaButtonRef.current?.focus();
+    if (refocus === 'back' && step === 'via') backRef.current?.focus();
+    if (refocus) setRefocus(null);
+  }, [refocus, step]);
+
+  const info = typeInfo(e);
+
+  if (step === 'via') {
+    const shown = via.status === 'ready' ? via.event : null;
+    return (
+      <Dialog title={shown ? `${typeInfo(shown).label} · 도착 전 장면` : '도착 전 이동 장면'} wide onClose={onClose}>
+        <div className="evd">
+          <p className="evd__via">
+            <button
+              ref={backRef}
+              type="button"
+              className="btn btn--ghost btn--small"
+              onClick={() => {
+                setStep('main');
+                setRefocus('via');
+              }}
+            >
+              ← {info.label} 장면으로 돌아가기
+            </button>
+          </p>
+          {via.status === 'loading' ? (
+            <p className="clip-note">불러오는 중…</p>
+          ) : via.status === 'notFound' ? (
+            <p className="clip-note">이 장면을 찾을 수 없습니다. 삭제되었을 수 있습니다.</p>
+          ) : via.status === 'error' ? (
+            <div className="clip-note">
+              <p>{via.message}</p>
+              <button type="button" className="btn btn--secondary btn--small" onClick={() => setViaTry((n) => n + 1)}>
+                다시 시도
+              </button>
+            </div>
+          ) : (
+            <EventDetail event={via.event} onExpired={() => setViaTry((n) => n + 1)} clipPendingNote={clipPendingNote} />
+          )}
+        </div>
+        <div className="dialog__actions">
+          <button type="button" className="btn btn--primary" onClick={onClose}>
+            닫기
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title={info.label} wide onClose={onClose}>
+      <div className="evd">
+        {e.arrivedVia ? (
+          <p className="evd__via">
+            <button
+              ref={viaButtonRef}
+              type="button"
+              className="btn btn--ghost btn--small"
+              onClick={() => {
+                setStep('via');
+                setRefocus('back');
+              }}
+            >
+              도착 전 이동 장면 보기 ({formatShortDateTime(e.arrivedVia.occurredAt)})
+            </button>
+          </p>
+        ) : null}
+        <EventDetail event={e} onExpired={onExpired} clipPendingNote={clipPendingNote} />
+      </div>
+      <div className="dialog__actions">
+        {onEditDescription ? (
+          <button type="button" className="btn btn--secondary" onClick={onEditDescription}>
+            설명 고치기
+          </button>
+        ) : null}
+        <button type="button" className="btn btn--primary" onClick={onClose}>
+          닫기
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** 대화상자 본문: 시각·주체·카메라, 머문 시간, "함께:", 설명 전문, 영상(또는 사진). */
+function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEvent; onExpired: () => void; clipPendingNote: string }) {
+  const subject = subjectLabel(e);
+  const photoOnly = !e.clip && isPhotoOnly(e.type);
+  const companions = companionsLine(e);
+  const dwell = leavingDwell(e);
+  return (
+    <>
+      <p className="evd__meta">
+        {formatDateTime(e.occurredAt)}
+        {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
+      </p>
+      {dwell ? <p className="evd__with">머문 시간: {formatDwell(e.dwellSec)}</p> : null}
+      {companions ? <p className="evd__with">함께: {companions}</p> : null}
+      {e.description ? <p className="evd__desc">{e.description}</p> : null}
+      {photoOnly ? (
+        <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
+      ) : (
+        <ClipPanel
+          clip={e.clip}
+          onExpired={onExpired}
+          pendingNote={clipPendingNote}
+          words={isLeaving(e) ? LEAVE_WORDS : DETECT_WORDS}
+        />
+      )}
+    </>
   );
 }
 

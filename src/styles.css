@@ -1971,10 +1971,21 @@ input {
   gap: 8px;
 }
 
+/* 대화상자의 처음 보는 사람 사진: 자르지 않고 전체를 (카드 썸네일은 위쪽만 보이므로 여기서 전신을 확인한다, 12-04).
+   사진이 없을 때의 대체 상자는 예전처럼 240 px 정사각 */
 .ev-photo__img {
-  width: min(100%, 240px);
-  aspect-ratio: 1;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: min(60dvh, 420px);
+  object-fit: contain;
   border-radius: 10px;
+}
+
+.ev-photo__img.thumb--empty {
+  width: min(100%, 240px);
+  height: auto;
+  aspect-ratio: 1;
 }
 
 .ev-photo__note {

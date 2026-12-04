@@ -1,10 +1,18 @@
 import { useRef, useState } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
-import { cardThumb, companionsLine, isPhotoOnly, isTaggable, subjectLabel } from '../lib/eventKinds';
+import { cardThumb, companionsLine, isLeaving, isPhotoOnly, isTaggable, leavingDwell, subjectLabel } from '../lib/eventKinds';
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
 import { formatDateTime, formatShortDateTime } from '../lib/format';
-import { eventSeekTarget, playbackNote, playbackStart, shouldRetrySeek } from '../lib/playback';
+import {
+  DETECT_WORDS,
+  eventSeekTarget,
+  LEAVE_WORDS,
+  playbackNote,
+  playbackStart,
+  shouldRetrySeek,
+  type MomentWords,
+} from '../lib/playback';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
 /*
@@ -27,6 +35,8 @@ const ICON_ALERT = 'M12 8v5m0 3h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0
 const ICON_PERSON = 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0';
 const ICON_CLOCK = 'M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z';
 const ICON_MOVE = 'M5 12h14m-6-6 6 6-6 6';
+/** 자리 떠남: 문 밖으로 나가는 화살표 */
+const ICON_LEAVE = 'M14 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4M3 12h11m-4-4 4 4-4 4';
 const ICON_OTHER = 'M12 8v4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z';
 
 /** 서버 type 이름 → 화면 문구. 모르는 종류(UNRECOGNIZED 등)도 "기타 이벤트" 로 보여 준다. */
@@ -37,7 +47,10 @@ function typeInfo(e: FeedEvent): TypeInfo {
     case 'UNKNOWN_DETECTED':
       return { label: '처음 보는 사람', tone: 'person', icon: ICON_PERSON };
     case 'LOITERING':
-      return { label: '오래 머무름', tone: 'normal', icon: ICON_CLOCK };
+      // 체류 끝은 "자리 떠남" (서버 phase, 12-04). 옛 서버(phase 없음)는 시작·끝 모두 "오래 머무름"
+      return isLeaving(e)
+        ? { label: '자리 떠남', tone: 'normal', icon: ICON_LEAVE }
+        : { label: '오래 머무름', tone: 'normal', icon: ICON_CLOCK };
     case 'TRANSIT':
       return { label: '이동', tone: 'normal', icon: ICON_MOVE };
     default:
@@ -79,6 +92,8 @@ export function EventCard({
   // 서버 렌더러 문장이 동반 대상을 이미 담으면 "함께:" 줄은 숨긴다 (companionsLine, 사용자 결정 B)
   const companions = companionsLine(e);
   const time = formatDateTime(e.occurredAt);
+  /** 자리 떠남이면 "12분 머묾" (서버 dwellSec 이 있을 때만) */
+  const dwell = leavingDwell(e);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   // 닫은 뒤 카드로 포커스를 돌려준다 (대화상자가 언마운트된 다음 틱 — 열려 있는 동안 바깥은 inert)
@@ -112,6 +127,7 @@ export function EventCard({
               <span className="evc__kind">사진</span>
             ) : null}
           </span>
+          {dwell ? <span className="evc__dwell">{dwell}</span> : null}
         </span>
         <span className="evc__body">
           <span className="evc__title">
@@ -139,12 +155,18 @@ export function EventCard({
               {time}
               {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
             </p>
+            {dwell ? <p className="evd__with">머문 시간: {dwell.replace(/ 머묾$/, '')}</p> : null}
             {companions ? <p className="evd__with">함께: {companions}</p> : null}
             {e.description ? <p className="evd__desc">{e.description}</p> : null}
             {photoOnly ? (
               <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
             ) : (
-              <ClipPanel clip={e.clip} onExpired={onExpired} pendingNote={clipPendingNote} />
+              <ClipPanel
+                clip={e.clip}
+                onExpired={onExpired}
+                pendingNote={clipPendingNote}
+                words={isLeaving(e) ? LEAVE_WORDS : DETECT_WORDS}
+              />
             )}
           </div>
           <div className="dialog__actions">
@@ -232,21 +254,32 @@ function PhotoPanel({ url, onExpired }: { url: string | null; onExpired: () => v
   );
 }
 
-function ClipPanel({ clip, onExpired, pendingNote }: { clip: Clip | null; onExpired: () => void; pendingNote: string }) {
+function ClipPanel({
+  clip,
+  onExpired,
+  pendingNote,
+  words,
+}: {
+  clip: Clip | null;
+  onExpired: () => void;
+  pendingNote: string;
+  words: MomentWords;
+}) {
   if (!clip) {
     return <p className="clip-note">{pendingNote}</p>;
   }
   if (clip.contentType !== 'video/mp4') {
     return <p className="clip-note">이 형식의 영상({clip.contentType})은 브라우저에서 재생할 수 없습니다.</p>;
   }
-  return <ClipVideo clip={clip} onExpired={onExpired} />;
+  return <ClipVideo clip={clip} onExpired={onExpired} words={words} />;
 }
 
 /**
  * 영상 재생. 시작 위치 = 그 이벤트의 자기 창 시작(감지 N초 전 — 서버 playFromSec, 없으면 감지 순간), lib/playback.ts.
  * "감지 시점으로" 버튼은 언제나 감지 순간(eventTime − startTime)으로 간다. 둘 다 영상 길이 안일 때만 이동한다.
+ * 자리 떠남(체류 끝)은 같은 순간을 "떠난 시점" 이라 부른다 (words, 12-04).
  */
-function ClipVideo({ clip, onExpired }: { clip: Clip; onExpired: () => void }) {
+function ClipVideo({ clip, onExpired, words }: { clip: Clip; onExpired: () => void; words: MomentWords }) {
   const video = useSignedSrc(clip.url, onExpired);
   const poster = useSignedSrc(clip.keyframeUrl, onExpired);
   const ref = useRef<HTMLVideoElement>(null);
@@ -255,7 +288,7 @@ function ClipVideo({ clip, onExpired }: { clip: Clip; onExpired: () => void }) {
   /** 처음 재생 때 다시 이동하기는 한 번만 (iOS Safari 대비) */
   const retried = useRef(false);
   const moment = eventSeekTarget(clip, duration);
-  const note = playbackNote(clip, duration);
+  const note = playbackNote(clip, duration, words);
 
   function onMetadata() {
     const v = ref.current;
@@ -307,7 +340,7 @@ function ClipVideo({ clip, onExpired }: { clip: Clip; onExpired: () => void }) {
           {note !== null ? <span className="muted">{note}</span> : <span />}
           {moment !== null ? (
             <button type="button" className="btn btn--ghost btn--small" onClick={seekToEvent}>
-              감지 시점으로
+              {words.at}으로
             </button>
           ) : null}
         </div>

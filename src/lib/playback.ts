@@ -78,13 +78,26 @@ export function shouldRetrySeek(currentTimeSec: number, startSec: number | null)
  * - 시작 위치 = 감지 순간(옛 서버 후퇴): "감지 시점(N초)부터 재생합니다." (지금까지의 문구)
  * - 감지 순간을 모르거나 시작 위치가 그보다 뒤: "N초 지점부터 재생합니다."
  */
-export function playbackNote(clip: ClipTimes, durationSec: number = Number.NaN): string | null {
+/** 이벤트 순간을 부르는 말 — 보통은 "감지", 체류 끝(자리 떠남)은 "떠나기 N초 전" · "떠난 시점" (12-04) */
+export interface MomentWords {
+  before: string;
+  at: string;
+}
+
+export const DETECT_WORDS: MomentWords = { before: '감지', at: '감지 시점' };
+export const LEAVE_WORDS: MomentWords = { before: '떠나기', at: '떠난 시점' };
+
+export function playbackNote(
+  clip: ClipTimes,
+  durationSec: number = Number.NaN,
+  words: MomentWords = DETECT_WORDS,
+): string | null {
   const start = playbackStart(clip, durationSec);
   const moment = eventSeekTarget(clip, durationSec);
   if (moment !== null) {
     const from = start ?? 0;
-    if (moment - from > SAME_SPOT_SEC) return `감지 ${formatSec(moment - from)}초 전부터 재생합니다.`;
-    if (from - moment <= SAME_SPOT_SEC) return `감지 시점(${formatSec(moment)}초)부터 재생합니다.`;
+    if (moment - from > SAME_SPOT_SEC) return `${words.before} ${formatSec(moment - from)}초 전부터 재생합니다.`;
+    if (from - moment <= SAME_SPOT_SEC) return `${words.at}(${formatSec(moment)}초)부터 재생합니다.`;
     // 시작 위치가 감지 순간보다 뒤(있어서는 안 되는 값) — 사실대로 위치만 말한다
     return `${formatSec(from)}초 지점부터 재생합니다.`;
   }

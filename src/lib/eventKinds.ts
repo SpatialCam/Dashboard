@@ -9,6 +9,32 @@ import type { FeedEvent, PageCursor } from '../api/types';
  */
 const PHOTO_ONLY_TYPES: ReadonlySet<string> = new Set(['UNKNOWN_DETECTED']);
 
+/**
+ * 체류 끝(자리 떠남) — 사용자 결정 12-04: 체류 시작·끝이 모두 "오래 머무름" 이라 떠나는 장면이 "감지 시점" 으로 보여 헷갈렸다.
+ * 서버 phase 가 "ENDED" 일 때만 참. 필드가 없으면(옛 서버) 거짓 = 지금처럼. 설명 문장으로 짐작하지 않는다(사용자가 고칠 수 있음).
+ */
+export function isLeaving(e: Pick<FeedEvent, 'type' | 'phase'>): boolean {
+  return e.type === 'LOITERING' && e.phase === 'ENDED';
+}
+
+/** 머문 시간 문구 ("40초" · "12분" · "1시간 5분" · "2시간"). 모르거나 이상한 값이면 null — 화면은 아무것도 적지 않는다. */
+export function formatDwell(sec: number | null | undefined): string | null {
+  if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return null;
+  if (sec < 60) return `${Math.max(1, Math.round(sec))}초`;
+  const minutes = Math.round(sec / 60);
+  if (minutes < 60) return `${minutes}분`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+/** 자리 떠남 카드·대화상자에 보일 머문 시간 ("12분 머묾"). 떠남이 아니거나 값이 없으면 null. */
+export function leavingDwell(e: Pick<FeedEvent, 'type' | 'phase' | 'dwellSec'>): string | null {
+  if (!isLeaving(e)) return null;
+  const d = formatDwell(e.dwellSec);
+  return d ? `${d} 머묾` : null;
+}
+
 /** 이 종류는 영상이 오지 않는다 (clip 이 null 이어도 "도착 대기" 가 아니다). */
 export function isPhotoOnly(type: string): boolean {
   return PHOTO_ONLY_TYPES.has(type);

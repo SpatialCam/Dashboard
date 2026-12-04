@@ -1662,6 +1662,28 @@ input {
   gap: 8px;
 }
 
+/* 자리 떠남의 머문 시간 — 썸네일 왼쪽 아래(영상 길이 표시처럼), 카드 높이를 늘리지 않는다 (12-04) */
+.evc__dwell {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 72%);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+@media (max-width: 559px) {
+  .evc__dwell {
+    left: 6px;
+    bottom: 6px;
+    padding: 1px 6px;
+    font-size: 0.68rem;
+  }
+}
+
 /* 사진 위 글자: 어두운 반투명 바탕 + 흰 글자 (어떤 사진 위에서도 대비 유지) */
 .evc__kind {
   display: inline-flex;

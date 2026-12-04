@@ -162,6 +162,14 @@ export interface FeedEvent {
   unread: boolean;
   /** 장면에 함께 있던 대상 (주체 제외, 서버 순서). 없으면 빈 배열 */
   companions: Companion[];
+  /**
+   * 체류(LOITERING) 단계 (12-04 계약 초안 — 서버 EventView 에 아직 없음, 옛 서버는 필드 없음 → 지금처럼 "오래 머무름").
+   * payload phase: ENDED 만 "ENDED", UNSPECIFIED(구 엣지)·모르는 값은 "STARTED"(서버 JdbcRenderInputStore.phase 와 같은 규칙).
+   * 다른 종류는 null.
+   */
+  phase?: 'STARTED' | 'ENDED' | null;
+  /** 체류 머문 시간(초, payload dwell_sec). 모르면·다른 종류면 null. 화면은 ENDED 에서만 보여 준다 */
+  dwellSec?: number | null;
 }
 
 /**

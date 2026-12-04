@@ -89,6 +89,19 @@ export interface Profile {
    * 대표 사진을 사용자가 정했는가 (R2, 12-04 서버 확정). false = 가장 최근 사진이 자동으로 대표. 옛 서버는 필드 없음 = false 로 본다.
    */
   snapshotPinned?: boolean;
+  /**
+   * 원형 아바타에 보일 부분 (12-04, 서버 V20 예정 — 옛 서버는 필드 없음). null·없음 = 기본(위쪽 가운데).
+   * 화면은 lib/avatarCrop.ts validCrop 을 거쳐서만 쓴다.
+   */
+  snapshotCrop?: SnapshotCrop | null;
+}
+
+/** 원본 이미지 너비·높이 기준 0–1 사각형. 픽셀로 정사각형(w·W = h·H)이 되게 화면이 만든다. */
+export interface SnapshotCrop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 /**

@@ -71,6 +71,16 @@ describe('profileApi R2 요청 모양', () => {
     assert.equal(calls[0]?.headers['X-XSRF-TOKEN'], 'tok+value');
   });
 
+  test('pinSnapshot + crop: 본문 {eventId, crop}, crop null 도 그대로 보낸다(기본 보기로)', async () => {
+    const calls = mockFetch(() => json(200, PROFILE));
+    const crop = { x: 0, y: 0.1, w: 1, h: 0.4 };
+    await profileApi.pinSnapshot('p/1', 'ev-9', crop);
+    assert.equal(calls[0]?.method, 'PUT');
+    assert.equal(calls[0]?.body, JSON.stringify({ eventId: 'ev-9', crop }));
+    await profileApi.pinSnapshot('p/1', 'ev-9', null);
+    assert.equal(calls[1]?.body, JSON.stringify({ eventId: 'ev-9', crop: null }));
+  });
+
   test('unpinSnapshot: DELETE …/snapshot, CSRF 헤더, 본문 없음', async () => {
     const calls = mockFetch(() => json(200, PROFILE));
     await profileApi.unpinSnapshot('p/1');

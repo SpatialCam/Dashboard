@@ -10,6 +10,7 @@ import type {
   ProfileUnknown,
   RecoveryResult,
   SearchResult,
+  SnapshotCrop,
   Unknown,
 } from './types';
 
@@ -123,9 +124,16 @@ export const profileApi = {
       method: 'DELETE',
     }),
 
-  /** 대표 사진 지정. 404 = 이 사람의 후보가 아님, 409 = 그 후보의 사진이 없음(지워짐). */
-  pinSnapshot: (profileId: string, eventId: string) =>
-    request<Profile>(`/api/profiles/${encodeURIComponent(profileId)}/snapshot`, { method: 'PUT', body: { eventId } }),
+  /**
+   * 대표 사진 지정. 404 = 이 사람의 후보가 아님, 409 = 그 후보의 사진이 없음(지워짐).
+   * crop(12-04, 서버 V20 예정): 원형 아바타에 보일 부분. 넘기지 않으면 본문에 넣지 않는다(= 영역 지정 없음, 새 사진을 대표로
+   * 고를 때). 같은 eventId 로 crop 을 보내면 대표는 그대로 두고 영역만 바꾼다. null = 기본 보기로. 옛 서버는 crop 을 무시한다.
+   */
+  pinSnapshot: (profileId: string, eventId: string, crop?: SnapshotCrop | null) =>
+    request<Profile>(`/api/profiles/${encodeURIComponent(profileId)}/snapshot`, {
+      method: 'PUT',
+      body: crop === undefined ? { eventId } : { eventId, crop },
+    }),
 
   /** 대표 사진 지정 해제 → 가장 최근 사진이 자동으로 대표. */
   unpinSnapshot: (profileId: string) =>

@@ -2005,3 +2005,9 @@ input {
     background: #166534;
   }
 }
+
+/* 보일 부분을 고른 원형 아바타 (components/Avatar.tsx): SVG 를 원으로 자른다 — 크기·원 모양은 person__thumb 등이 준다 */
+.avatar {
+  display: block;
+  overflow: hidden;
+}

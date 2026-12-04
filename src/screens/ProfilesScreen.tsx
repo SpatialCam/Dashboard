@@ -2,7 +2,7 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { profileApi } from '../api/endpoints';
 import type { Profile } from '../api/types';
 import { Dialog } from '../components/Dialog';
-import { SignedImage } from '../components/SignedImage';
+import { Avatar } from '../components/Avatar';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
 import { formatDateTime } from '../lib/format';
@@ -75,7 +75,7 @@ function Profiles() {
             <li key={p.profileId} className="list__item person">
               {/* 사진·이름을 누르면 그 사람이 나온 이벤트 (상세 화면). 이름 변경·삭제 버튼은 링크 밖에 둔다 */}
               <a className="person__link" href={`#/${profileRoute(p.profileId)}`}>
-                <SignedImage url={p.snapshotUrl} alt={`${p.name} 사진`} className="person__thumb" onExpired={profiles.reloadSoon} />
+                <Avatar url={p.snapshotUrl} crop={p.snapshotCrop} alt={`${p.name} 사진`} className="person__thumb" onExpired={profiles.reloadSoon} />
                 <span className="person__body">
                   <span className="person__name">{p.name}</span>
                   <span className="person__meta">

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { eventApi, profileApi } from '../api/endpoints';
 import type { FeedEvent } from '../api/types';
 import { EventCard } from '../components/EventCard';
-import { SignedImage } from '../components/SignedImage';
+import { Avatar } from '../components/Avatar';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
@@ -224,7 +224,13 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
       <BackLink />
       <div className="page__head person-head">
         {profile ? (
-          <SignedImage url={profile.snapshotUrl} alt={profile.name} className="person-head__thumb" onExpired={profiles.reloadSoon} />
+          <Avatar
+            url={profile.snapshotUrl}
+            crop={profile.snapshotCrop}
+            alt={profile.name}
+            className="person-head__thumb"
+            onExpired={profiles.reloadSoon}
+          />
         ) : null}
         <div className="person-head__text">
           <h1 className="page__title">{profile ? profile.name : '등록된 사람'}</h1>

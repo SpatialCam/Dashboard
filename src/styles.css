@@ -1510,21 +1510,27 @@ input {
 }
 
 /*
- * 이벤트 그리드 (피드·사람별 목록·검색, 12-04 D2 — 한때 가로형 행으로 줄였다가 사용자 결정으로 되돌림, 12-04 저녁). 빼곡하지 않게: 카드 폭 약 250 px 이상을 지키며 열 수만 늘린다.
- * 1열(좁은 폰) → 2열(560 px~) → 3열(900 px~, 본문 960 px 안) → 4열(1280 px~, 이 그리드가 있는 화면만 본문을 1240 px 로).
+ * 이벤트 그리드 (피드·사람별 목록·검색, 12-04 D2 — 한때 가로형 행으로 줄였다가 사용자 결정으로 되돌림, 12-04 저녁).
+ * 2열(폰, 사용자 결정 12-04 — 폭 390 에서 카드 약 173 px·높이 230 px 안) → 3열(900 px~, 본문 960 px 안)
+ * → 4열(1280 px~, 이 그리드가 있는 화면만 본문을 1240 px 로). 340 px 미만의 아주 좁은 화면만 1열.
  */
 .ev-grid {
   margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 339px) {
+  .ev-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (min-width: 560px) {
   .ev-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
   }
 }
@@ -1769,6 +1775,99 @@ input {
   font-size: 0.85rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * 폰 2열(560 px 미만, 카드 폭 약 140–270 px): 높이 230 px 안 [계산, 폭 390 → 카드 173: 썸네일 97 + 본문 약 126
+ * (여백 20 · 제목 22 · 설명 2줄 34 · 함께 1줄 16 · 시각·카메라 1줄 18 · 간격)]. 글자·아이콘·여백을 줄이고
+ * 설명은 2줄 그대로, 시각·카메라는 한 줄(카메라 id 가 말줄임)로 묶는다. 종류 글자도 좁으면 말줄임.
+ */
+@media (max-width: 559px) {
+  .evc__body {
+    gap: 4px;
+    padding: 10px 10px 10px;
+  }
+
+  .evc__title {
+    gap: 6px;
+    font-size: 0.85rem;
+    line-height: 1.3;
+  }
+
+  .evc__icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+  }
+
+  .evc__icon svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .evc__type {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 주체(이름)가 먼저 줄고, 그래도 좁으면 종류가 말줄임 */
+  .evc__subject {
+    flex: 0 1000 auto;
+  }
+
+  .evc__desc {
+    max-height: 2.8em;
+    font-size: 0.8rem;
+    line-height: 1.4;
+  }
+
+  .evc__with {
+    font-size: 0.75rem;
+  }
+
+  .evc__meta {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding-top: 2px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .evc__meta > :first-child {
+    flex: none;
+  }
+
+  .evc__meta > :last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .evc__badges {
+    inset: 6px 6px auto;
+    gap: 4px;
+  }
+
+  .evc__badges .pill,
+  .evc__kind {
+    padding: 1px 6px;
+    font-size: 0.68rem;
+  }
+
+  .evc__placeholder {
+    gap: 4px;
+    padding: 0 6px;
+    font-size: 0.75rem;
+    text-align: center;
+  }
+
+  .evc__placeholder svg {
+    width: 24px;
+    height: 24px;
+  }
 }
 
 /* 카드를 누르면 여는 대화상자 */

@@ -3,7 +3,7 @@ import type { Clip, FeedEvent } from '../api/types';
 import { cardThumb, companionsLine, isPhotoOnly, isTaggable, subjectLabel } from '../lib/eventKinds';
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, formatShortDateTime } from '../lib/format';
 import { eventSeekTarget, playbackNote, playbackStart, shouldRetrySeek } from '../lib/playback';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
@@ -127,7 +127,7 @@ export function EventCard({
           {/* "함께:" 는 설명과 따로 1줄(말줄임) — 설명 문장이 동반 대상을 담으면 companionsLine 이 null (사용자 결정 B) */}
           {companions ? <span className="evc__with">함께: {companions}</span> : null}
           <span className="evc__meta">
-            <span>{time}</span>
+            <span>{formatShortDateTime(e.occurredAt)}</span>
             <span className="mono">{e.cameraId}</span>
           </span>
         </span>

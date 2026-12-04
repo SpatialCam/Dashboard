@@ -1245,11 +1245,16 @@ input {
   flex-wrap: wrap;
 }
 
+/*
+ * 원형 아바타(목록 56 px·상세 72 px): 엣지 사진은 사람 박스 전체(세로 전신)라 가운데를 자르면 머리가 잘린다 →
+ * 위쪽 맞춤(후보 썸네일과 같음). 사용자가 보일 부분을 고르면 components/Avatar.tsx 가 SVG 로 그 영역을 그린다 (12-04).
+ */
 .person__thumb {
   width: 56px;
   height: 56px;
   flex: none;
   border-radius: 50%;
+  object-position: 50% 0;
 }
 
 .person__body {
@@ -1338,6 +1343,7 @@ input {
   height: 72px;
   flex: none;
   border-radius: 50%;
+  object-position: 50% 0;
 }
 
 .person-head__text {

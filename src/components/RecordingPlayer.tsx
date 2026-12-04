@@ -6,6 +6,7 @@ import type { Recording } from '../api/types';
 import { isStatus } from '../lib/errors';
 import {
   choosePlayer,
+  LIVE_SYNC_SEGMENTS,
   leaveMomentSec,
   needsReload,
   reachedOut,
@@ -31,14 +32,15 @@ const NATIVE_LIVE_BACKOFF_SEC = 3;
 
 /**
  * 체류 전체 녹화 재생 (사용자 결정 12-04, lib/recording.ts). 유튜브 실시간처럼 하나의 영상으로 — 진행 중이면 라이브.
- * - Safari: 기본 HLS(video.src = 같은 출처 m3u8, 쿠키). 그 밖: hls.js light 를 이 영상을 열 때만 동적 import(별도 청크),
- *   enableWorker:false(CSP worker-src 불필요 — 변환은 메인 스레드), MSE 의 blob: 은 서버 CSP media-src 에 있다.
+ * - MSE(MediaSource·ManagedMediaSource)가 있으면 hls.js light 를 이 영상을 열 때만 동적 import(별도 청크),
+ *   enableWorker:false(CSP worker-src 불필요 — 변환은 메인 스레드), liveSyncDurationCount 2. MSE 의 blob: 은 서버 CSP
+ *   media-src 에 있다. MSE 가 없을 때만(옛 iOS) 기본 HLS(video.src = 같은 출처 m3u8, 쿠키) — 12-05 사용자 결정.
  * - 끝난 체류는 inSec 에서 시작해 outSec 에서 멈춘다(timeupdate 감시). 멈춘 뒤 다시 재생하면 inSec 부터.
  * - 진행 중이면 재생 목록에 EXT-X-START 가 있어도 라이브 끝에서 시작한다(검토 M1): hls.js 는 첫 LEVEL_LOADED 에서
- *   liveSyncPosition 으로 startLoad, Safari 는 loadedmetadata 에서 seekable 끝 − 3 s.
+ *   liveSyncPosition 으로 startLoad, 기본 재생은 loadedmetadata 에서 seekable 끝 − 3 s.
  * - 메타데이터 전에 누른 이동([떠나는 순간] 등)은 시작 위치보다 우선한다.
  * - 대화상자를 닫으면(언마운트)·오류 화면으로 바뀌면 hls.destroy() + video src 정리 — 조각 요청이 남지 않게.
- * - 401(세션 만료)은 다른 API 요청과 같은 로그인 화면 경로로. Safari 는 오류 원인을 알 수 없어 /api/auth/me 로 확인한다.
+ * - 401(세션 만료)은 다른 API 요청과 같은 로그인 화면 경로로. 기본 재생은 오류 원인을 알 수 없어 /api/auth/me 로 확인한다.
  * - 재조회로 rec 가 바뀌면 needsReload 일 때만 다시 불러오고, 위치는 resumeAfterReload 로 이어 간다.
  */
 export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }: Props) {
@@ -86,7 +88,9 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
     resumeAt.current = null;
     resumePlay.current = false;
     pendingSeek.current = null;
-    const native = choosePlayer(video.canPlayType('application/vnd.apple.mpegurl'), false) === 'native';
+    const canPlayNative = video.canPlayType('application/vnd.apple.mpegurl');
+    /** 기본 재생으로 정해졌는가 (hls.js 를 쓸 수 없을 때만 — 12-05 사용자 결정) */
+    let native = false;
 
     /** 플레이어를 내리고 영상 요소를 비운다 (오류 화면에는 video 가 없어 effect 정리가 돌지 않는다 — 검토 S1) */
     function teardown() {
@@ -125,20 +129,34 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
       authApi.me().then(fail, (err: unknown) => (isStatus(err, 401) ? expired() : fail()));
     }
 
-    video.addEventListener('loadedmetadata', onMetadata, { once: true });
-    if (native) {
+    /** hls.js 를 쓸 수 없을 때: 기본 재생 또는 지원 안 함 */
+    function startWithout(kind: 'native' | 'none') {
+      if (kind === 'none') {
+        teardown();
+        setStatus({ kind: 'unsupported' });
+        return;
+      }
+      native = true;
       video.addEventListener('error', onNativeError);
       video.src = src;
+    }
+
+    video.addEventListener('loadedmetadata', onMetadata, { once: true });
+    // MSE 가 없으면(옛 iOS) hls.js 청크를 받지 않는다. iOS 17.1+ 는 ManagedMediaSource 만 있고 hls.js 가 자동으로 쓴다
+    const mse = typeof window.MediaSource === 'function' || 'ManagedMediaSource' in window;
+    if (!mse) {
+      const kind = choosePlayer(false, canPlayNative);
+      startWithout(kind === 'hlsjs' ? 'none' : kind);
     } else {
       void import('hls.js/light').then(({ default: Hls }) => {
         if (cancelled) return;
-        if (choosePlayer('', Hls.isSupported()) !== 'hlsjs') {
-          teardown();
-          setStatus({ kind: 'unsupported' });
+        const kind = choosePlayer(Hls.isSupported(), canPlayNative);
+        if (kind !== 'hlsjs') {
+          startWithout(kind);
           return;
         }
         let recovered = false;
-        const instance = new Hls({ enableWorker: false, startPosition: start ?? -1 });
+        const instance = new Hls({ enableWorker: false, startPosition: start ?? -1, liveSyncDurationCount: LIVE_SYNC_SEGMENTS });
         hls = instance;
         hlsRef.current = instance;
         instance.once(Hls.Events.LEVEL_LOADED, (_event, data) => {

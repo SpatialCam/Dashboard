@@ -6,6 +6,7 @@ import type { Recording } from '../src/api/types.ts';
 import {
   choosePlayer,
   formatLength,
+  LIVE_SYNC_SEGMENTS,
   LEAVE_LEAD_SEC,
   leaveMomentSec,
   needsReload,
@@ -21,15 +22,21 @@ const HLS = '/api/events/ev-1/hls/index.m3u8';
 const ended: Recording = { hls: HLS, live: false, inSec: 12, outSec: 312 };
 const live: Recording = { hls: HLS, live: true, inSec: 12, outSec: null };
 
-describe('choosePlayer — Safari 기본 재생 / hls.js / 없음', () => {
-  test('canPlayType 이 maybe·probably 면 기본 재생 (hls.js 를 받지 않는다)', () => {
-    assert.equal(choosePlayer('maybe', true), 'native');
-    assert.equal(choosePlayer('probably', false), 'native');
+describe('choosePlayer — hls.js 우선 / 기본 재생 / 없음 (12-05 사용자 결정)', () => {
+  test('hls.js 가 되면 canPlayType 이 maybe 여도 hls.js (Chrome 158 의 기본 HLS 는 live seek 불가)', () => {
+    assert.equal(choosePlayer(true, 'maybe'), 'hlsjs');
+    assert.equal(choosePlayer(true, 'probably'), 'hlsjs');
+    assert.equal(choosePlayer(true, ''), 'hlsjs');
   });
 
-  test('기본 재생이 안 되면 MSE 지원 시 hls.js, 아니면 none', () => {
-    assert.equal(choosePlayer('', true), 'hlsjs');
-    assert.equal(choosePlayer('', false), 'none');
+  test('hls.js 가 안 되면(MSE 없는 옛 iOS) 기본 재생, 그것도 안 되면 none', () => {
+    assert.equal(choosePlayer(false, 'maybe'), 'native');
+    assert.equal(choosePlayer(false, 'probably'), 'native');
+    assert.equal(choosePlayer(false, ''), 'none');
+  });
+
+  test('라이브 지연 = 조각 2개 (약 20 s)', () => {
+    assert.equal(LIVE_SYNC_SEGMENTS, 2);
   });
 });
 
@@ -125,6 +132,13 @@ describe('resumeAfterReload — 다시 불러온 뒤 이어 갈 곳 (검토 S3)'
 
 describe('RecordingPlayer 소스 — 라이브 시작·오류 정리·401 (검토 M1·S1·S2)', () => {
   const player = readFileSync(new URL('../src/components/RecordingPlayer.tsx', import.meta.url), 'utf8');
+
+  test('MSE 가 있으면 먼저 hls.js 를 받고, 없으면 청크 없이 기본 재생 (ManagedMediaSource 포함)', () => {
+    assert.ok(player.includes("typeof window.MediaSource === 'function' || 'ManagedMediaSource' in window"));
+    assert.ok(player.includes('choosePlayer(Hls.isSupported(), canPlayNative)'));
+    assert.ok(player.includes('liveSyncDurationCount: LIVE_SYNC_SEGMENTS'));
+    assert.ok(player.indexOf("import('hls.js/light')") > player.indexOf('if (!mse)'), 'MSE 확인 뒤에만 청크를 받는다');
+  });
 
   test('진행 중이면 첫 LEVEL_LOADED 에서 liveSyncPosition 으로 startLoad (EXT-X-START 무시)', () => {
     assert.ok(player.includes('instance.once(Hls.Events.LEVEL_LOADED'));

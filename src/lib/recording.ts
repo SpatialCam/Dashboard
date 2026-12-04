@@ -4,7 +4,9 @@ import type { Recording } from '../api/types';
  * 체류 전체 녹화(HLS) 재생 규칙 (사용자 결정 12-04, 서버 078c800) — React·DOM·hls.js 없이 시험한다.
  *
  * - 서버가 같은 출처에서 재생 목록·조각을 프록시한다(쿠키 인증, 상대 URI) → CSP connect-src·CORS 변경 없음, media-src 에 blob: 만.
- * - Safari(기본 HLS 재생 가능)는 video.src = m3u8, 그 밖은 hls.js light 를 동적 import(enableWorker:false).
+ * - MSE(MediaSource·ManagedMediaSource)가 있으면 hls.js light 를 동적 import(enableWorker:false), 없을 때만 기본 HLS
+ *   (video.src = m3u8). 12-05 사용자 결정 — Chrome 158 이 canPlayType 에 "maybe" 를 주는데 그 기본 재생은 live 에서
+ *   seekable 을 주지 않아 [처음부터 보기]가 안 됐다(verify1204 실측). hls.js 공식 권장 순서.
  * - 끝난 체류: inSec 에서 시작, outSec 에서 멈춤. 진행 중(live): 라이브 끝 근처에서 재생, [처음부터 보기] 로 inSec.
  * - 자리 떠남(ENDED) 카드: 처음(inSec)부터 + [떠나는 순간](outSec − LEAVE_LEAD_SEC).
  */
@@ -12,13 +14,22 @@ import type { Recording } from '../api/types';
 export type PlayerKind = 'native' | 'hlsjs' | 'none';
 
 /**
- * 재생 방식 고르기. canPlayNative = video.canPlayType('application/vnd.apple.mpegurl') 결과("" | "maybe" | "probably").
- * 기본 재생이 되면 그쪽을 먼저(아이폰·맥 Safari — hls.js 를 받지도 않는다), 아니면 hls.js(MSE 지원 시), 둘 다 안 되면 none.
+ * 재생 방식 고르기 (12-05 사용자 결정: hls.js 우선).
+ * - hlsSupported = Hls.isSupported() 결과. MSE 가 없으면 hls.js 청크를 받지 않고 false 로 부른다.
+ * - canPlayNative = video.canPlayType('application/vnd.apple.mpegurl') ("" | "maybe" | "probably").
+ * hls.js 가 되면 hls.js(Chrome·Edge·Firefox·맥 Safari·iOS 17.1+ ManagedMediaSource), 안 되면 기본 재생(MSE 없는 옛 iOS),
+ * 둘 다 안 되면 none.
  */
-export function choosePlayer(canPlayNative: string, hlsSupported: boolean): PlayerKind {
-  if (canPlayNative === 'probably' || canPlayNative === 'maybe') return 'native';
-  return hlsSupported ? 'hlsjs' : 'none';
+export function choosePlayer(hlsSupported: boolean, canPlayNative: string): PlayerKind {
+  if (hlsSupported) return 'hlsjs';
+  return canPlayNative === 'probably' || canPlayNative === 'maybe' ? 'native' : 'none';
 }
+
+/**
+ * 라이브 재생 지연 = 조각 몇 개 뒤 (hls.js liveSyncDurationCount, 기본 3). 10 s 조각이라 2 → 약 20 s (12-05 사용자 결정).
+ * 1 은 조각이 조금만 늦어도 멈춘다. 기본 재생(옛 iOS)에는 적용되지 않는다.
+ */
+export const LIVE_SYNC_SEGMENTS = 2;
 
 /**
  * 재생 목록 주소는 같은 출처의 서버 경로만 받는다 — 절대 URL·다른 출처·프로토콜 상대(//) 는 쓰지 않는다.

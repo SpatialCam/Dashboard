@@ -2,6 +2,7 @@ import { useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { profileApi } from '../api/endpoints';
 import type { Profile, ProfileUnknown } from '../api/types';
+import { CandidateScene } from '../components/CandidateScene';
 import { Dialog } from '../components/Dialog';
 import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
@@ -216,13 +217,18 @@ function PhotoManageDialog({ profile, photo, count, onExpired, onClose, onDone, 
 
   return (
     <Dialog title={`${profile.name}의 사진`} onClose={onClose} busy={busy} wide>
-      <figure className="photo-view">
-        <SignedImage url={photo.snapshotUrl} alt={`${profile.name} 사진`} className="photo-view__img" onExpired={onExpired} />
-        <figcaption className="photo-view__caption muted">
-          감지 {formatDateTime(photo.detectedAt)}
-          {photo.representative ? ' · 대표 사진' : ''}
-        </figcaption>
-      </figure>
+      {/* 사람 사진 + 장면 전체(후보 화면과 같은 칸 — 서버 /api/unknowns/{eventId}/frame 은 묶인 후보에도 쓸 수 있다, 12-04).
+          장면이 없으면(404·링크 없음) 그 칸이 스스로 숨는다. 섞인 사람인지 판단할 때 주변 장면이 도움이 된다. */}
+      <div className="photo-pair">
+        <figure className="photo-view">
+          <SignedImage url={photo.snapshotUrl} alt={`${profile.name} 사진`} className="photo-view__img" onExpired={onExpired} />
+          <figcaption className="photo-view__caption muted">
+            감지 {formatDateTime(photo.detectedAt)}
+            {photo.representative ? ' · 대표 사진' : ''}
+          </figcaption>
+        </figure>
+        <CandidateScene key={photo.eventId} eventId={photo.eventId} />
+      </div>
       {pin.kind === 'note' ? <p className="dialog__text pphotos__note">{pin.note}</p> : null}
       {!detachable ? (
         <p id={lastNoteId} className="dialog__text pphotos__note">

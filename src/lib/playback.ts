@@ -53,14 +53,34 @@ export function formatSec(sec: number): string {
 const SAME_SPOT_SEC = 0.05;
 
 /**
+ * "감지 시점으로" 버튼이 갈 곳 = 감지 순간, 단 영상 길이를 알면 그 안일 때만(잘린 클립에서 버튼이 아무 일도 안 하지 않게).
+ * null 이면 버튼을 숨긴다.
+ */
+export function eventSeekTarget(clip: ClipTimes, durationSec: number = Number.NaN): number | null {
+  const moment = eventMomentSec(clip);
+  return moment !== null && insideClip(moment, durationSec) ? moment : null;
+}
+
+/**
+ * iOS Safari 는 loadedmetadata 때의 currentTime 이동을 무시할 수 있다(검토 P2) → 처음 재생할 때 한 번만 다시 이동할지.
+ * 아직 맨 앞(0.05 s 미만)에 있을 때만 — 사용자가 직접 옮긴 위치(앞부분 되감기 등)는 건드리지 않는다.
+ * 0.5 s 안쪽 시작점은 차이가 작아 다시 이동하지 않는다.
+ */
+export function shouldRetrySeek(currentTimeSec: number, startSec: number | null): boolean {
+  return startSec !== null && startSec > 0.5 && currentTimeSec < 0.05;
+}
+
+/**
  * 영상 아래 안내 문구. 이동이 없고 감지 순간도 모르면 null(문구 없음).
+ * 영상 길이를 알면(loadedmetadata 뒤) 실제 이동과 같은 규칙으로 다시 계산한다 — 잘린 클립에서 문구와 재생 위치가 어긋나지 않게(검토 P1).
+ * 감지 순간이 영상 밖이면 감지 순간을 모르는 것으로 본다.
  * - 시작 위치가 감지 순간보다 앞: "감지 N초 전부터 재생합니다." (보통 — 시작 위치가 0 이어도 같다)
  * - 시작 위치 = 감지 순간(옛 서버 후퇴): "감지 시점(N초)부터 재생합니다." (지금까지의 문구)
  * - 감지 순간을 모르거나 시작 위치가 그보다 뒤: "N초 지점부터 재생합니다."
  */
-export function playbackNote(clip: ClipTimes): string | null {
-  const start = playbackStart(clip);
-  const moment = eventMomentSec(clip);
+export function playbackNote(clip: ClipTimes, durationSec: number = Number.NaN): string | null {
+  const start = playbackStart(clip, durationSec);
+  const moment = eventSeekTarget(clip, durationSec);
   if (moment !== null) {
     const from = start ?? 0;
     if (moment - from > SAME_SPOT_SEC) return `감지 ${formatSec(moment - from)}초 전부터 재생합니다.`;

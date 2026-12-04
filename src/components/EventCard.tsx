@@ -1,10 +1,10 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
 import { cardThumb, companionsLine, isPhotoOnly, isTaggable, subjectLabel } from '../lib/eventKinds';
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
 import { formatDateTime } from '../lib/format';
-import { eventMomentSec, playbackNote, playbackStart } from '../lib/playback';
+import { eventSeekTarget, playbackNote, playbackStart, shouldRetrySeek } from '../lib/playback';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
 /*
@@ -234,21 +234,35 @@ function ClipVideo({ clip, onExpired }: { clip: Clip; onExpired: () => void }) {
   const video = useSignedSrc(clip.url, onExpired);
   const poster = useSignedSrc(clip.keyframeUrl, onExpired);
   const ref = useRef<HTMLVideoElement>(null);
-  const moment = eventMomentSec(clip);
-  const note = playbackNote(clip);
+  /** 영상 길이 (loadedmetadata 전에는 NaN = 모름) — 문구·버튼을 실제 이동과 같은 규칙으로 맞춘다 */
+  const [duration, setDuration] = useState(Number.NaN);
+  /** 처음 재생 때 다시 이동하기는 한 번만 (iOS Safari 대비) */
+  const retried = useRef(false);
+  const moment = eventSeekTarget(clip, duration);
+  const note = playbackNote(clip, duration);
 
-  function seekToStart() {
+  function onMetadata() {
     const v = ref.current;
     if (!v) return;
+    setDuration(v.duration);
+    retried.current = false;
     const start = playbackStart(clip, v.duration);
     if (start !== null && start > 0) v.currentTime = start;
   }
 
+  function onPlay() {
+    const v = ref.current;
+    if (!v || retried.current) return;
+    retried.current = true;
+    const start = playbackStart(clip, v.duration);
+    if (start !== null && shouldRetrySeek(v.currentTime, start)) v.currentTime = start;
+  }
+
   function seekToEvent() {
     const v = ref.current;
-    if (!v || moment === null) return;
-    if (Number.isFinite(v.duration) && moment >= v.duration) return;
-    v.currentTime = moment;
+    const target = eventSeekTarget(clip, v ? v.duration : Number.NaN);
+    if (!v || target === null) return;
+    v.currentTime = target;
   }
 
   if (!video.src) {
@@ -265,7 +279,8 @@ function ClipVideo({ clip, onExpired }: { clip: Clip; onExpired: () => void }) {
         controls
         playsInline
         preload="metadata"
-        onLoadedMetadata={seekToStart}
+        onLoadedMetadata={onMetadata}
+        onPlay={onPlay}
         onLoadedData={video.onLoad}
         onError={video.onError}
       >

@@ -2,7 +2,14 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { Clip } from '../src/api/types.ts';
-import { eventMomentSec, formatSec, playbackNote, playbackStart } from '../src/lib/playback.ts';
+import {
+  eventMomentSec,
+  eventSeekTarget,
+  formatSec,
+  playbackNote,
+  playbackStart,
+  shouldRetrySeek,
+} from '../src/lib/playback.ts';
 
 type Times = Pick<Clip, 'startTime' | 'eventTime' | 'playFromSec'>;
 
@@ -93,5 +100,42 @@ describe('playbackNote', () => {
     assert.equal(playbackNote(clip(0, 2)), '2초 지점부터 재생합니다.');
     assert.equal(playbackNote(clip(0, 0)), null);
     assert.equal(playbackNote(clip(0)), null);
+  });
+});
+
+describe('영상 길이를 알 때 (검토 P1 — 잘린 클립)', () => {
+  test('후퇴 규칙에서 감지 순간이 길이 밖이면: 이동 없음, 문구 없음, 버튼 없음', () => {
+    assert.equal(playbackStart(clip(8), 6), null);
+    assert.equal(playbackNote(clip(8), 6), null);
+    assert.equal(eventSeekTarget(clip(8), 6), null);
+  });
+
+  test('서버 값은 길이 안, 감지 순간은 길이 밖이면: "N초 지점부터", 버튼 없음', () => {
+    assert.equal(playbackNote(clip(8, 3), 6), '3초 지점부터 재생합니다.');
+    assert.equal(eventSeekTarget(clip(8, 3), 6), null);
+  });
+
+  test('둘 다 길이 안이면 길이를 모를 때와 같은 문구, 버튼은 감지 순간', () => {
+    assert.equal(playbackNote(clip(8, 0), 10), playbackNote(clip(8, 0)));
+    assert.equal(eventSeekTarget(clip(8, 0), 10), 8);
+  });
+
+  test('길이를 모르면(NaN) 막지 않는다', () => {
+    assert.equal(eventSeekTarget(clip(8)), 8);
+  });
+});
+
+describe('shouldRetrySeek (검토 P2 — iOS 가 첫 이동을 무시)', () => {
+  test('아직 맨 앞이고 시작점이 0.5 s 넘게 뒤면 한 번 더 이동', () => {
+    assert.equal(shouldRetrySeek(0, 7.5), true);
+    assert.equal(shouldRetrySeek(0.01, 3), true);
+  });
+
+  test('이미 옮겨졌거나(사용자 포함) 시작점이 0·가깝거나 없으면 안 함', () => {
+    assert.equal(shouldRetrySeek(7.5, 7.5), false);
+    assert.equal(shouldRetrySeek(2, 7.5), false);
+    assert.equal(shouldRetrySeek(0, 0), false);
+    assert.equal(shouldRetrySeek(0, 0.4), false);
+    assert.equal(shouldRetrySeek(0, null), false);
   });
 });

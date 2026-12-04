@@ -6,7 +6,7 @@ import { Avatar } from '../components/Avatar';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
-import { mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
+import { hideFolded, mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
 import { useStreamRefresh } from '../realtime/StreamContext';
@@ -86,7 +86,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
         items = mergeAfterPage(page, loaded);
         hasMore = hasMoreRef.current;
       }
-      setList({ status: 'ready', items, hasMore, refreshError: null });
+      setList({ status: 'ready', items: hideFolded(items), hasMore, refreshError: null });
     } catch (err) {
       if (id !== seq.current || isStatus(err, 401)) return;
       if (isStatus(err, 404) || isStatus(err, 400)) {
@@ -127,7 +127,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
     try {
       const more = await eventApi.listByProfile(profileId, PAGE, cursor);
       setList((prev) =>
-        prev.status === 'ready' ? { ...prev, items: mergeEvents(prev.items, more), hasMore: more.length === PAGE } : prev,
+        prev.status === 'ready' ? { ...prev, items: hideFolded(mergeEvents(prev.items, more)), hasMore: more.length === PAGE } : prev,
       );
     } catch (err) {
       if (isStatus(err, 401)) return;
@@ -142,7 +142,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
   function onTagDone(updated: FeedEvent, message: string) {
     setEditing(null);
     seq.current++;
-    setList((prev) => (prev.status === 'ready' ? { ...prev, items: replaceEvent(prev.items, updated) } : prev));
+    setList((prev) => (prev.status === 'ready' ? { ...prev, items: hideFolded(replaceEvent(prev.items, updated)) } : prev));
     refreshSoon();
     toast.push(message, 'success');
   }

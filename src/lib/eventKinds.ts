@@ -155,6 +155,18 @@ export function replaceEvent<T extends FeedEvent>(items: readonly T[], updated: 
   return items.map((x) => (x.eventId === updated.eventId ? { ...x, ...updated } : x));
 }
 
+/**
+ * 피드·사람별 목록에서 접힌 "이동해 멈춤" 을 뺀다 (서버 6bbeca4 — 같은 도착의 이동·체류 시작을 한 카드로, 12-04).
+ * 서버 목록은 접힌 행을 이미 빼지만, 화면이 들고 있던 옛 항목(접히기 전에 받은 SETTLED, 다음 페이지 경계 밖)이나
+ * foldedInto 가 붙은 항목이 남지 않게: foldedInto 가 있거나, 다른 항목의 arrivedVia 가 가리키는 항목은 그리지 않는다.
+ * 검색 결과에는 쓰지 않는다(SETTLED 만 맞은 결과도 보여 준다).
+ */
+export function hideFolded<T extends FeedEvent>(items: readonly T[]): T[] {
+  const folded = new Set<string>();
+  for (const e of items) if (e.arrivedVia?.eventId) folded.add(e.arrivedVia.eventId);
+  return items.filter((e) => !e.foldedInto && !folded.has(e.eventId));
+}
+
 /** 발생 시각(ms). 읽을 수 없으면 0 — 정렬에서 맨 뒤로 간다. */
 export function eventTime(e: Pick<FeedEvent, 'occurredAt'>): number {
   const t = Date.parse(e.occurredAt);

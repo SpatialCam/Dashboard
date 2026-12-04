@@ -170,6 +170,16 @@ export interface FeedEvent {
   phase?: 'STARTED' | 'ENDED' | null;
   /** 체류 머문 시간(초, payload dwell_sec). 모르면·다른 종류면 null. 화면은 ENDED 에서만 보여 준다 */
   dwellSec?: number | null;
+  /**
+   * 같은 도착의 "이동해 멈춤"(TRANSIT SETTLED) — 서버가 이 체류 시작(LOITERING STARTED) 카드에 접었다 (서버 6bbeca4, 12-04).
+   * 화면: 카드에 "이동 후" 꼬리표, 대화상자에서 GET /api/events/{eventId} 로 그 장면을 연다. 옛 서버는 필드 없음.
+   */
+  arrivedVia?: { eventId: string; occurredAt: string } | null;
+  /**
+   * 이 이벤트(접힌 TRANSIT SETTLED)가 접혀 들어간 체류 시작의 eventId. 피드·사람별 목록에는 접힌 행이 오지 않고 단건·검색에서만
+   * 보인다. 피드·사람별 목록은 이 값이 있으면 그리지 않는다(lib/eventKinds.ts hideFolded), 검색은 숨기지 않는다.
+   */
+  foldedInto?: string | null;
 }
 
 /**

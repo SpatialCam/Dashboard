@@ -177,6 +177,13 @@ export const eventApi = {
   unreadCount: (signal?: AbortSignal) => request<{ count: number }>('/api/events/unread-count', { signal }),
 
   /**
+   * 이벤트 하나 (GET /api/events/{eventId}, 서버 6bbeca4) — 피드 항목과 같은 모양. 카드의 "이동 후"(arrivedVia)로 접힌
+   * "이동해 멈춤" 장면을 열 때 쓴다. 404 = 남의 것·없음.
+   */
+  get: (eventId: string, signal?: AbortSignal) =>
+    request<FeedEvent>(`/api/events/${encodeURIComponent(eventId)}`, { signal }),
+
+  /**
    * 읽음 지점: 화면에 실제로 보여 준 안 읽은 항목들의 id (1~200개). 서버는 그중 가장 늦게 받은 것까지 읽음으로
    * 옮긴다 — 늦게 도착한 옛 이벤트도 보여 주면 읽음이 된다. 404 = 보낸 id 중 내 이벤트가 하나도 없음.
    */

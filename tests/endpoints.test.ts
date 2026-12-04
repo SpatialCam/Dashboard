@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { ApiError } from '../src/api/client.ts';
-import { profileApi } from '../src/api/endpoints.ts';
+import { eventApi, profileApi } from '../src/api/endpoints.ts';
 
 interface Call {
   url: string;
@@ -108,5 +108,16 @@ describe('profileApi R2 요청 모양', () => {
     assert.equal(caught.status, 409);
     assert.equal(caught.type, 'urn:spatialcam:problem:last-candidate');
     assert.equal(caught.detail, 'last candidate');
+  });
+});
+
+describe('eventApi.get (서버 6bbeca4)', () => {
+  test('GET /api/events/{eventId}, id 인코딩, CSRF 헤더 없음', async () => {
+    const calls = mockFetch(() => json(200, { eventId: 'ev 1' }));
+    const got = await eventApi.get('ev 1/2');
+    assert.equal(got.eventId, 'ev 1');
+    assert.equal(calls[0]?.url, '/api/events/ev%201%2F2');
+    assert.equal(calls[0]?.method, 'GET');
+    assert.equal(calls[0]?.headers['X-XSRF-TOKEN'], undefined);
   });
 });

@@ -5,7 +5,7 @@ import { EventCard } from '../components/EventCard';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
-import { mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
+import { hideFolded, mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
 import { useStreamRefresh } from '../realtime/StreamContext';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
 import { TagEditDialog } from './TagEditDialog';
@@ -77,7 +77,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
         items = mergeAfterPage(page, loaded);
         hasMore = hasMoreRef.current;
       }
-      setFeed({ status: 'ready', items, hasMore, refreshError: null });
+      setFeed({ status: 'ready', items: hideFolded(items), hasMore, refreshError: null });
     } catch (err) {
       if (id !== seq.current || isStatus(err, 401)) return;
       const message = errorMessage(err);
@@ -113,7 +113,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     try {
       const more = await eventApi.list(PAGE, cursor);
       setFeed((prev) =>
-        prev.status === 'ready' ? { ...prev, items: mergeEvents(prev.items, more), hasMore: more.length === PAGE } : prev,
+        prev.status === 'ready' ? { ...prev, items: hideFolded(mergeEvents(prev.items, more)), hasMore: more.length === PAGE } : prev,
       );
     } catch (err) {
       if (!isStatus(err, 401)) setMoreError(errorMessage(err));
@@ -178,7 +178,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
   function onTagDone(updated: FeedEvent, message: string) {
     setEditing(null);
     seq.current++;
-    setFeed((prev) => (prev.status === 'ready' ? { ...prev, items: replaceEvent(prev.items, updated) } : prev));
+    setFeed((prev) => (prev.status === 'ready' ? { ...prev, items: hideFolded(replaceEvent(prev.items, updated)) } : prev));
     refreshSoon();
     toast.push(message, 'success');
   }

@@ -1621,10 +1621,9 @@ input {
   object-fit: cover;
 }
 
-/* 처음 보는 사람 얼굴 사진: 자르지 않고 어두운 바탕 가운데 */
-.evc__img--contain {
-  object-fit: contain;
-  background: #0b0f14;
+/* 처음 보는 사람 사진: 영상 카드와 같은 16:9 칸을 채우되 위쪽 맞춤 — 세로 전신 사진의 머리·어깨가 보인다 (12-04) */
+.evc__img--top {
+  object-position: 50% 0;
 }
 
 .evc__placeholder {

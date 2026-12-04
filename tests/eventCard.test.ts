@@ -149,10 +149,10 @@ describe('cardThumb — 그리드 카드 썸네일 (D2)', () => {
     assert.equal(cardThumb({ type: 'TRANSIT', clip: clip(null), snapshotUrl: null }).url, null);
   });
 
-  test('처음 보는 사람은 얼굴 사진을 자르지 않는다, 없으면 "사진 도착 전"', () => {
+  test('처음 보는 사람 사진은 영상 카드와 같은 16:9 칸에 위쪽 맞춤(머리 쪽), 없으면 "사진 도착 전"', () => {
     assert.deepEqual(cardThumb({ type: 'UNKNOWN_DETECTED', clip: null, snapshotUrl: 'https://x/s.jpg' }), {
       url: 'https://x/s.jpg',
-      fit: 'contain',
+      fit: 'top',
       emptyLabel: '사진 도착 전',
     });
     assert.equal(cardThumb({ type: 'UNKNOWN_DETECTED', clip: null, snapshotUrl: null }).emptyLabel, '사진 도착 전');

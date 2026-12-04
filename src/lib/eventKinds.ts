@@ -44,8 +44,12 @@ export function isPhotoOnly(type: string): boolean {
 export interface CardThumb {
   /** 서명 링크 (useSignedSrc 를 거친다). 없으면 null → 자리 표시 */
   url: string | null;
-  /** cover = 16:9 로 자름(장면 프레임), contain = 자르지 않음(처음 보는 사람 얼굴 사진 — 잘리면 얼굴이 안 보인다) */
-  fit: 'cover' | 'contain';
+  /**
+   * cover = 16:9 칸을 가운데 맞춰 채움(장면 프레임). top = 같은 16:9 칸을 위쪽 맞춰 채움 — 처음 보는 사람 사진은 사람 박스
+   * 전체(세로 전신)라 위쪽 띠에 머리·어깨가 온다. 사용자 요청 12-04: 영상 카드와 같은 크기로 고정, 얼굴 쪽을 보이게
+   * (예전 contain 은 좌우가 비어 얼굴이 작았다). 원형 아바타의 위쪽 맞춤과 같은 규칙.
+   */
+  fit: 'cover' | 'top';
   /** 링크가 없을 때 자리 표시 문구 */
   emptyLabel: string;
 }
@@ -56,7 +60,7 @@ export interface CardThumb {
  */
 export function cardThumb(e: Pick<FeedEvent, 'type' | 'clip' | 'snapshotUrl'>): CardThumb {
   if (e.clip) return { url: e.clip.keyframeUrl, fit: 'cover', emptyLabel: '미리보기 없음' };
-  if (isPhotoOnly(e.type)) return { url: e.snapshotUrl, fit: 'contain', emptyLabel: '사진 도착 전' };
+  if (isPhotoOnly(e.type)) return { url: e.snapshotUrl, fit: 'top', emptyLabel: '사진 도착 전' };
   return { url: null, fit: 'cover', emptyLabel: '영상 도착 전' };
 }
 

@@ -213,7 +213,7 @@ function CardThumbnail({ event, icon, onExpired }: { event: FeedEvent; icon: str
   }
   return (
     <img
-      className={thumb.fit === 'contain' ? 'evc__img evc__img--contain' : 'evc__img'}
+      className={thumb.fit === 'top' ? 'evc__img evc__img--top' : 'evc__img'}
       src={src}
       alt=""
       loading="lazy"

@@ -1607,11 +1607,23 @@ input {
     var(--shadow);
 }
 
+/*
+ * 썸네일 칸 = 언제나 16:9 (영상 프레임·처음 보는 사람 사진·자리 표시 모두 같은 칸, 12-04 폰 확인 수정).
+ * aspect-ratio 만 있으면 min-height: auto 때문에 칸이 내용(세로 전신 사진) 높이까지 늘어난다 →
+ * overflow: hidden(자동 최소 높이를 0 으로) + 안의 사진·자리 표시는 칸에 절대 위치로 채운다. 내용이 칸 크기에 영향을 주지 못한다.
+ */
 .evc__media {
   position: relative;
   display: block;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   background: var(--surface-2);
+}
+
+.evc__img,
+.evc__placeholder {
+  position: absolute;
+  inset: 0;
 }
 
 .evc__img {

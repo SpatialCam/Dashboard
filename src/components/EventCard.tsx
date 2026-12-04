@@ -15,6 +15,8 @@ import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
 import { ApiError } from '../api/client';
 import { viaFailure, viaStart, type ViaState } from '../lib/arrivedVia';
+import { validRecording } from '../lib/recording';
+import { RecordingPlayer } from './RecordingPlayer';
 import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatShortDateTime } from '../lib/format';
 import {
@@ -213,13 +215,22 @@ function EventDialog({
   const [refocus, setRefocus] = useState<'via' | 'back' | null>(null);
   const viaButtonRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const viaId = e.arrivedVia?.eventId ?? null;
+  // 가리키는 이동 장면이 다른 이벤트로 바뀌면 재시도 횟수·상태를 처음으로 — 옛 장면이 잠깐 남지 않게 (재검토 nit)
+  const [viaFor, setViaFor] = useState(viaId);
+  if (viaFor !== viaId) {
+    setViaFor(viaId);
+    setViaTry(0);
+    setVia({ status: 'loading' });
+  }
 
   useEffect(() => {
     if (step !== 'via') return;
     // 목록 재조회로 이 카드의 arrivedVia 가 없어졌으면(접기가 풀림 등) "불러오는 중…" 에 멈추지 않게 본 장면으로 (검토 S3)
     if (!viaId) {
       setStep('main');
+      setRefocus('via');
       return;
     }
     const ctrl = new AbortController();
@@ -236,7 +247,8 @@ function EventDialog({
   }, [step, viaId, viaTry]);
 
   useEffect(() => {
-    if (refocus === 'via' && step === 'main') viaButtonRef.current?.focus();
+    // 돌아오면 [도착 전 이동 장면 보기] 로, 그 버튼이 없어졌으면(재조회로 arrivedVia 사라짐) [닫기] 로 — body 로 떨어지지 않게 (재검토 nit)
+    if (refocus === 'via' && step === 'main') (viaButtonRef.current ?? closeRef.current)?.focus();
     if (refocus === 'back' && step === 'via') backRef.current?.focus();
     if (refocus) setRefocus(null);
   }, [refocus, step]);
@@ -315,7 +327,7 @@ function EventDialog({
             설명 고치기
           </button>
         ) : null}
-        <button type="button" className="btn btn--primary" onClick={onClose}>
+        <button ref={closeRef} type="button" className="btn btn--primary" onClick={onClose}>
           닫기
         </button>
       </div>
@@ -329,6 +341,9 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
   const photoOnly = !e.clip && isPhotoOnly(e.type);
   const companions = companionsLine(e);
   const dwell = leavingDwell(e);
+  /** 체류 전체 녹화(서버 recording). 있으면 이벤트 클립 대신 — 오류 때 "이벤트 영상으로 보기" 로 클립으로 돌아갈 수 있다 */
+  const rec = validRecording(e.recording);
+  const [useClip, setUseClip] = useState(false);
   return (
     <>
       <p className="evd__meta">
@@ -340,13 +355,24 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
       {e.description ? <p className="evd__desc">{e.description}</p> : null}
       {photoOnly ? (
         <PhotoPanel url={e.snapshotUrl} onExpired={onExpired} />
+      ) : rec && !useClip ? (
+        <RecordingPlayer rec={rec} leaving={isLeaving(e)} onFallback={e.clip ? () => setUseClip(true) : null} />
       ) : (
-        <ClipPanel
-          clip={e.clip}
-          onExpired={onExpired}
-          pendingNote={clipPendingNote}
-          words={isLeaving(e) ? LEAVE_WORDS : DETECT_WORDS}
-        />
+        <>
+          {rec ? (
+            <p className="evd__via">
+              <button type="button" className="btn btn--ghost btn--small" onClick={() => setUseClip(false)}>
+                체류 전체 영상으로
+              </button>
+            </p>
+          ) : null}
+          <ClipPanel
+            clip={e.clip}
+            onExpired={onExpired}
+            pendingNote={clipPendingNote}
+            words={isLeaving(e) ? LEAVE_WORDS : DETECT_WORDS}
+          />
+        </>
       )}
     </>
   );

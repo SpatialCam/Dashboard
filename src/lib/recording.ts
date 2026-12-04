@@ -1,0 +1,91 @@
+import type { Recording } from '../api/types';
+
+/*
+ * 체류 전체 녹화(HLS) 재생 규칙 (사용자 결정 12-04, 서버 078c800) — React·DOM·hls.js 없이 시험한다.
+ *
+ * - 서버가 같은 출처에서 재생 목록·조각을 프록시한다(쿠키 인증, 상대 URI) → CSP connect-src·CORS 변경 없음, media-src 에 blob: 만.
+ * - Safari(기본 HLS 재생 가능)는 video.src = m3u8, 그 밖은 hls.js light 를 동적 import(enableWorker:false).
+ * - 끝난 체류: inSec 에서 시작, outSec 에서 멈춤. 진행 중(live): 라이브 끝 근처에서 재생, [처음부터 보기] 로 inSec.
+ * - 자리 떠남(ENDED) 카드: 처음(inSec)부터 + [떠나는 순간](outSec − LEAVE_LEAD_SEC).
+ */
+
+export type PlayerKind = 'native' | 'hlsjs' | 'none';
+
+/**
+ * 재생 방식 고르기. canPlayNative = video.canPlayType('application/vnd.apple.mpegurl') 결과("" | "maybe" | "probably").
+ * 기본 재생이 되면 그쪽을 먼저(아이폰·맥 Safari — hls.js 를 받지도 않는다), 아니면 hls.js(MSE 지원 시), 둘 다 안 되면 none.
+ */
+export function choosePlayer(canPlayNative: string, hlsSupported: boolean): PlayerKind {
+  if (canPlayNative === 'probably' || canPlayNative === 'maybe') return 'native';
+  return hlsSupported ? 'hlsjs' : 'none';
+}
+
+/** 재생 목록 주소는 같은 출처의 서버 경로만 받는다 — 절대 URL·다른 출처·프로토콜 상대(//) 는 쓰지 않는다 */
+const HLS_PATH = /^\/api\/events\/[^/?#]+\/hls\/index\.m3u8$/;
+
+/**
+ * 서버 값 → 쓸 수 있는 녹화 또는 null(지금처럼 이벤트 클립). 이상한 값은 버린다.
+ * inSec ≥ 0, live 가 아니면 outSec > inSec, live 면 outSec 은 무시(null).
+ */
+export function validRecording(raw: unknown): Recording | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.hls !== 'string' || !HLS_PATH.test(r.hls)) return null;
+  if (typeof r.live !== 'boolean') return null;
+  if (typeof r.inSec !== 'number' || !Number.isFinite(r.inSec) || r.inSec < 0) return null;
+  if (r.live) return { hls: r.hls, live: true, inSec: r.inSec, outSec: null };
+  if (typeof r.outSec !== 'number' || !Number.isFinite(r.outSec) || r.outSec <= r.inSec) return null;
+  return { hls: r.hls, live: false, inSec: r.inSec, outSec: r.outSec };
+}
+
+/** [떠나는 순간] = 나가기 이만큼 전부터 (초) */
+export const LEAVE_LEAD_SEC = 5;
+
+/**
+ * 처음 재생 위치(재생 목록 시간축, 초). null = 플레이어에 맡김(live: 라이브 끝 근처).
+ * 끝난 체류는 언제나 inSec — 자리 떠남 카드도 "처음부터"(사용자 결정).
+ */
+export function recordingStart(rec: Recording): number | null {
+  return rec.live ? null : rec.inSec;
+}
+
+/** [떠나는 순간] 이 갈 곳. 진행 중이거나 끝을 모르면 null(버튼 숨김). inSec 보다 앞으로는 가지 않는다 */
+export function leaveMomentSec(rec: Recording): number | null {
+  if (rec.live || rec.outSec === null) return null;
+  return Math.max(rec.inSec, rec.outSec - LEAVE_LEAD_SEC);
+}
+
+/** 끝난 체류에서 재생이 outSec 에 닿았는가 (멈출 때). 진행 중이면 언제나 false */
+export function reachedOut(rec: Recording, currentTime: number): boolean {
+  return !rec.live && rec.outSec !== null && Number.isFinite(currentTime) && currentTime >= rec.outSec - 0.05;
+}
+
+/**
+ * 재조회로 녹화 값이 바뀌었을 때 재생 목록을 다시 불러와야 하는가 (서버 검토 12-04):
+ * - 재생 목록 주소가 바뀜
+ * - 진행 중(live)이던 체류의 inSec 이 바뀜(드물게 창 시작이 앞당겨짐)
+ * - 진행 중 → 끝남(live=false, outSec 생김) — 끝(ENDLIST)과 멈출 위치를 확실히 반영
+ * 끝난 체류의 outSec 만 바뀌는 등 나머지는 다시 불러오지 않는다(멈춤 판단은 최신 값을 읽는다).
+ * 다시 불러올 때 재생 위치는 이어 간다(RecordingPlayer).
+ */
+export function needsReload(prev: Recording, next: Recording): boolean {
+  if (prev.hls !== next.hls) return true;
+  if (!prev.live) return false;
+  return !next.live || prev.inSec !== next.inSec;
+}
+
+/** 영상 아래 안내 문구 */
+export function recordingNote(rec: Recording, leaving: boolean): string {
+  if (rec.live) return '지금 머무는 중인 실시간 영상입니다. 처음부터 보려면 ‘처음부터 보기’를 누르세요.';
+  const total = rec.outSec === null ? null : Math.max(0, rec.outSec - rec.inSec);
+  const length = total === null ? '' : ` (${formatLength(total)})`;
+  return leaving ? `머문 시간 전체 영상${length}을 처음부터 재생합니다.` : `머문 시간 전체 영상${length}입니다.`;
+}
+
+export function formatLength(sec: number): string {
+  const t = Math.max(0, Math.round(sec));
+  if (t < 60) return `${t}초`;
+  const m = Math.floor(t / 60);
+  const s = t % 60;
+  return s === 0 ? `${m}분` : `${m}분 ${s}초`;
+}

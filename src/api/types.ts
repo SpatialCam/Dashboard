@@ -182,6 +182,23 @@ export interface FeedEvent {
    * 숨김은 같은 목록 안 부모 카드의 arrivedVia 로만(lib/eventKinds.ts hideFolded).
    */
   foldedInto?: string | null;
+  /**
+   * 체류 전체 녹화 (서버 078c800, 12-04 사용자 결정 — 체류 STARTED·ENDED 둘 다 같은 체류 영상). null·없음 = 지금처럼 clip.
+   * 화면은 lib/recording.ts validRecording 을 거쳐서만 쓴다.
+   */
+  recording?: Recording | null;
+}
+
+/**
+ * 체류 녹화 재생 목록. hls = "/api/events/{id}/hls/index.m3u8"(같은 출처, 쿠키 인증, 조각 URI 는 상대 경로).
+ * inSec·outSec = 재생 목록 시간축(초)에서 이 체류의 시작·끝. live(진행 중, ENDLIST 없음)면 outSec null.
+ * 조각이 올 때마다 그 체류 이벤트에 event.updated(3 s 합침) → 재조회로 live·outSec 이 바뀐다.
+ */
+export interface Recording {
+  hls: string;
+  live: boolean;
+  inSec: number;
+  outSec: number | null;
 }
 
 /**

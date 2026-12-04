@@ -98,6 +98,12 @@ export interface Clip {
   startTime: string;
   eventTime: string;
   keyframeUrl: string | null;
+  /**
+   * 재생 시작 위치(클립 시작으로부터 초) = 그 이벤트의 자기 창 시작(감지 순간 − 자기 PRE). 서버가 이벤트 종류·체류 phase 와
+   * 서버 설정 PRE 로 계산한다(12-04 결정, proto 변경 없음). 옛 서버는 필드가 없고, 계산할 수 없으면 null → 감지 순간
+   * (eventTime − startTime)부터. lib/playback.ts
+   */
+  playFromSec?: number | null;
 }
 
 /** GET /api/events — EventController.EventView. type 은 "FALL" 등, 서버가 모르는 종류는 "UNRECOGNIZED". */

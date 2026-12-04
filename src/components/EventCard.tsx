@@ -4,6 +4,7 @@ import { cardThumb, companionsLine, isPhotoOnly, isTaggable, subjectLabel } from
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
 import { formatDateTime } from '../lib/format';
+import { eventMomentSec, playbackNote, playbackStart } from '../lib/playback';
 import { useSignedSrc } from '../lib/useSignedSrc';
 
 /*
@@ -225,23 +226,29 @@ function ClipPanel({ clip, onExpired, pendingNote }: { clip: Clip | null; onExpi
   return <ClipVideo clip={clip} onExpired={onExpired} />;
 }
 
-/** 재생 시작 위치: eventTime - startTime (초). 영상 길이 안일 때만 이동한다. */
-function eventOffset(clip: Clip): number | null {
-  const offset = (Date.parse(clip.eventTime) - Date.parse(clip.startTime)) / 1000;
-  return Number.isFinite(offset) && offset > 0 ? offset : null;
-}
-
+/**
+ * 영상 재생. 시작 위치 = 그 이벤트의 자기 창 시작(감지 N초 전 — 서버 playFromSec, 없으면 감지 순간), lib/playback.ts.
+ * "감지 시점으로" 버튼은 언제나 감지 순간(eventTime − startTime)으로 간다. 둘 다 영상 길이 안일 때만 이동한다.
+ */
 function ClipVideo({ clip, onExpired }: { clip: Clip; onExpired: () => void }) {
   const video = useSignedSrc(clip.url, onExpired);
   const poster = useSignedSrc(clip.keyframeUrl, onExpired);
   const ref = useRef<HTMLVideoElement>(null);
-  const offset = eventOffset(clip);
+  const moment = eventMomentSec(clip);
+  const note = playbackNote(clip);
+
+  function seekToStart() {
+    const v = ref.current;
+    if (!v) return;
+    const start = playbackStart(clip, v.duration);
+    if (start !== null && start > 0) v.currentTime = start;
+  }
 
   function seekToEvent() {
     const v = ref.current;
-    if (!v || offset === null) return;
-    if (Number.isFinite(v.duration) && offset >= v.duration) return;
-    v.currentTime = offset;
+    if (!v || moment === null) return;
+    if (Number.isFinite(v.duration) && moment >= v.duration) return;
+    v.currentTime = moment;
   }
 
   if (!video.src) {
@@ -258,18 +265,20 @@ function ClipVideo({ clip, onExpired }: { clip: Clip; onExpired: () => void }) {
         controls
         playsInline
         preload="metadata"
-        onLoadedMetadata={seekToEvent}
+        onLoadedMetadata={seekToStart}
         onLoadedData={video.onLoad}
         onError={video.onError}
       >
         이 브라우저는 영상 재생을 지원하지 않습니다.
       </video>
-      {offset !== null ? (
+      {note !== null || moment !== null ? (
         <div className="clip__bar">
-          <span className="muted">감지 시점({offset.toFixed(1)}초)부터 재생합니다.</span>
-          <button type="button" className="btn btn--ghost btn--small" onClick={seekToEvent}>
-            감지 시점으로
-          </button>
+          {note !== null ? <span className="muted">{note}</span> : <span />}
+          {moment !== null ? (
+            <button type="button" className="btn btn--ghost btn--small" onClick={seekToEvent}>
+              감지 시점으로
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

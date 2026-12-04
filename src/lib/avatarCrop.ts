@@ -118,9 +118,25 @@ export function validCrop(raw: unknown): SnapshotCrop | null {
   const { x, y, w, h } = raw as Record<string, unknown>;
   if (![x, y, w, h].every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
   const c = { x, y, w, h } as SnapshotCrop;
-  if (c.x < -EPS || c.y < -EPS || c.w < MIN_SIDE || c.h < MIN_SIDE) return null;
+  if (c.x < -EPS || c.y < -EPS || c.w < MIN_SIDE - EPS || c.h < MIN_SIDE - EPS) return null;
   if (c.x + c.w > 1 + EPS || c.y + c.h > 1 + EPS) return null;
   return c;
+}
+
+/**
+ * 편집 무대(원본 사진) 표시 크기 px — 원본 비율 그대로, 높이 maxHeight 를 목표로 하되 폭 maxWidth 를 넘지 않게.
+ * 원본이 작은 사진(예 80×200)도 키워서 보여 준다(검토 S4). 크기는 img 의 width·height 속성으로 준다(style 아님 — CSP).
+ * 값이 이상하면 null(속성 없이 원본 크기).
+ */
+export function stageSize(aspect: number, maxWidth: number, maxHeight: number): { width: number; height: number } | null {
+  if (!(Number.isFinite(aspect) && aspect > 0 && maxWidth > 0 && maxHeight > 0)) return null;
+  let height = maxHeight;
+  let width = height * aspect;
+  if (width > maxWidth) {
+    width = maxWidth;
+    height = width / aspect;
+  }
+  return { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
 }
 
 /** SVG viewBox 문자열 */

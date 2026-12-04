@@ -10,6 +10,7 @@ import {
   overlayPath,
   pinchZoom,
   sameView,
+  stageSize,
   validCrop,
   viewFromCrop,
   wheelZoom,
@@ -39,8 +40,12 @@ interface Props {
  */
 export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, onCancel }: Props) {
   const { src, onError, onLoad } = useSignedSrc(url, onExpired);
+  const mainRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  /** 무대 표시 크기 (img width·height 속성) — 작은 원본도 키운다 (검토 S4) */
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   /** 원본 너비 / 높이 — 사진을 불러오기 전에는 null (조작·저장 불가) */
   const [aspect, setAspect] = useState<number | null>(null);
   const [view, setView] = useState<CropView | null>(null);
@@ -62,24 +67,44 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
     setView(start);
   }
 
+  // 무대 크기: 높이 min(56vh, 440 px) 목표, 편집 칸 폭 안. 창 크기가 바뀌면 다시 (좌표는 화면 rect 기준이라 영향 없음)
+  useEffect(() => {
+    if (aspect === null) return;
+    const a = aspect;
+    function measure() {
+      const width = mainRef.current?.clientWidth ?? 0;
+      setBox(stageSize(a, width, Math.min(window.innerHeight * 0.56, 440)));
+    }
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [aspect]);
+
+  // 포커스 (검토 S2): 같은 대화상자에서 단계만 바뀌어 누른 버튼이 사라지므로, 열 때 취소 버튼에 두고
+  // 사진이 준비되면 무대로 옮긴다(그사이 사용자가 다른 곳으로 옮겼으면 그대로)
+  useEffect(() => {
+    cancelRef.current?.focus();
+  }, []);
+
   // 캐시에서 이미 다 받은 사진은 load 가 먼저 끝났을 수 있다
   useEffect(() => {
     const img = imgRef.current;
     if (img?.complete) adopt(img);
   });
 
-  // 휠 확대: React 의 onWheel 은 passive 라 페이지(대화상자) 스크롤을 막을 수 없어 직접 단다
-  const viewRef = useRef(view);
-  viewRef.current = view;
+  // 휠 확대: React 의 onWheel 은 passive 라 페이지(대화상자) 스크롤을 막을 수 없어 직접 단다.
+  // 이벤트가 렌더보다 빨리 와도 잃지 않게 함수형 갱신(검토 S3), 저장 중에는 무시(N5)
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || aspect === null) return;
     const a = aspect;
     function onWheel(ev: WheelEvent) {
-      const v = viewRef.current;
-      if (!v) return;
       ev.preventDefault();
-      setView(zoomTo(v, wheelZoom(v.zoom, ev.deltaY, ev.deltaMode), a));
+      if (busyRef.current) return;
+      const { deltaY, deltaMode } = ev;
+      setView((v) => (v ? zoomTo(v, wheelZoom(v.zoom, deltaY, deltaMode), a) : v));
     }
     stage.addEventListener('wheel', onWheel, { passive: false });
     return () => stage.removeEventListener('wheel', onWheel);
@@ -87,8 +112,15 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
 
   const ready = aspect !== null && view !== null;
 
+  useEffect(() => {
+    if (!ready) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === cancelRef.current) stageRef.current?.focus();
+  }, [ready]);
+
   function onPointerDown(ev: PointerEvent<HTMLDivElement>) {
-    if (!ready || busy) return;
+    // 주 버튼(왼쪽·손가락·펜)만 — 오른쪽 클릭 메뉴 등으로 잡힌 포인터가 남지 않게 (N7)
+    if (!ready || busy || ev.button !== 0) return;
     ev.currentTarget.setPointerCapture(ev.pointerId);
     pointers.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     pinch.current = null;
@@ -96,7 +128,8 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
 
   function onPointerMove(ev: PointerEvent<HTMLDivElement>) {
     const prev = pointers.current.get(ev.pointerId);
-    if (!prev || !ready) return;
+    if (!prev || !ready || busy) return;
+    const a = aspect;
     const rect = ev.currentTarget.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return;
     const next = { x: ev.clientX, y: ev.clientY };
@@ -109,11 +142,15 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
         pinch.current = { distance, zoom: view.zoom };
         return;
       }
-      setView(zoomTo(view, pinchZoom(pinch.current.zoom, pinch.current.distance, distance), aspect));
+      const zoom = pinchZoom(pinch.current.zoom, pinch.current.distance, distance);
+      setView((v) => (v ? zoomTo(v, zoom, a) : v));
       return;
     }
-    // 한 손가락·마우스: 원이 손가락을 따라간다 (사진 표시 크기 기준 정규화 거리)
-    setView(moveBy(view, (next.x - prev.x) / rect.width, (next.y - prev.y) / rect.height, aspect));
+    // 한 손가락·마우스: 원이 손가락을 따라간다 (사진 표시 크기 기준 정규화 거리).
+    // 한 렌더 사이에 move 가 여러 번 와도 이동량을 잃지 않게 함수형 갱신 (검토 S3)
+    const dx = (next.x - prev.x) / rect.width;
+    const dy = (next.y - prev.y) / rect.height;
+    setView((v) => (v ? moveBy(v, dx, dy, a) : v));
   }
 
   function onPointerEnd(ev: PointerEvent<HTMLDivElement>) {
@@ -144,7 +181,7 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
 
   return (
     <div className="crop">
-      <div className="crop__main">
+      <div ref={mainRef} className="crop__main">
         {src ? (
           <div
             ref={stageRef}
@@ -157,6 +194,7 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
             onPointerCancel={onPointerEnd}
+            onLostPointerCapture={onPointerEnd}
             onKeyDown={onKeyDown}
           >
             <img
@@ -164,6 +202,8 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
               className="crop__img"
               src={src}
               alt={alt}
+              width={box?.width}
+              height={box?.height}
               draggable={false}
               referrerPolicy="no-referrer"
               onError={onError}
@@ -225,7 +265,7 @@ export function AvatarCropEditor({ url, initial, alt, busy, onExpired, onSave, o
         >
           기본(위쪽 가운데)으로
         </button>
-        <button type="button" className="btn btn--ghost" onClick={onCancel} disabled={busy}>
+        <button ref={cancelRef} type="button" className="btn btn--ghost" onClick={onCancel} disabled={busy}>
           취소
         </button>
         <button

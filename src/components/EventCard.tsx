@@ -1,6 +1,15 @@
 import { useRef, useState } from 'react';
 import type { Clip, FeedEvent } from '../api/types';
-import { cardThumb, companionsLine, isLeaving, isPhotoOnly, isTaggable, leavingDwell, subjectLabel } from '../lib/eventKinds';
+import {
+  cardThumb,
+  companionsLine,
+  formatDwell,
+  isLeaving,
+  isPhotoOnly,
+  isTaggable,
+  leavingDwell,
+  subjectLabel,
+} from '../lib/eventKinds';
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
 import { formatDateTime, formatShortDateTime } from '../lib/format';
@@ -155,7 +164,7 @@ export function EventCard({
               {time}
               {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
             </p>
-            {dwell ? <p className="evd__with">머문 시간: {dwell.replace(/ 머묾$/, '')}</p> : null}
+            {dwell ? <p className="evd__with">머문 시간: {formatDwell(e.dwellSec)}</p> : null}
             {companions ? <p className="evd__with">함께: {companions}</p> : null}
             {e.description ? <p className="evd__desc">{e.description}</p> : null}
             {photoOnly ? (

@@ -14,6 +14,7 @@ import {
   MAX_ZOOM,
   moveBy,
   sameView,
+  stageSize,
   toViewBox,
   validCrop,
   viewFromCrop,
@@ -174,5 +175,27 @@ describe('overlayPath·circleOf — 편집기 겹침 그림', () => {
     const crop = cropFromView(v, TALL);
     close(c.rx * 2, crop.w);
     close(c.ry * 2, crop.h);
+  });
+});
+
+describe('stageSize — 편집 무대 표시 크기 (검토 S4)', () => {
+  test('작은 세로 원본(80×200)도 목표 높이까지 키운다', () => {
+    assert.deepEqual(stageSize(80 / 200, 600, 440), { width: 176, height: 440 });
+  });
+
+  test('폭을 넘으면 폭에 맞추고 비율 유지', () => {
+    assert.deepEqual(stageSize(16 / 9, 320, 440), { width: 320, height: 180 });
+  });
+
+  test('이상한 값 → null (속성 없이 원본 크기)', () => {
+    assert.equal(stageSize(Number.NaN, 320, 440), null);
+    assert.equal(stageSize(1, 0, 440), null);
+  });
+});
+
+describe('validCrop 하한 — 서버와 같은 1e-6 여유 (검토 N3)', () => {
+  test('0.05 바로 아래(부동소수 오차)는 통과, 확실히 작으면 거절', () => {
+    assert.ok(validCrop({ x: 0, y: 0, w: 0.05 - 1e-9, h: 0.5 }));
+    assert.equal(validCrop({ x: 0, y: 0, w: 0.0499, h: 0.5 }), null);
   });
 });

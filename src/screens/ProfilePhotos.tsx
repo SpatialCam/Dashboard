@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { profileApi } from '../api/endpoints';
-import type { Profile, ProfileUnknown } from '../api/types';
+import type { Profile, ProfileUnknown, SnapshotCrop } from '../api/types';
+import { AvatarCropEditor } from '../components/AvatarCropEditor';
 import { CandidateScene } from '../components/CandidateScene';
 import { Dialog } from '../components/Dialog';
 import { SignedImage } from '../components/SignedImage';
@@ -9,7 +10,17 @@ import { useToast } from '../components/Toasts';
 import { FormMessage, Spinner } from '../components/ui';
 import { isStatus } from '../lib/errors';
 import { formatDateTime } from '../lib/format';
-import { canDetach, LAST_PHOTO_NOTE, PHOTO_DONE, photoFailure, pinAction, type PhotoMutation } from '../lib/profilePhotos';
+import {
+  canDetach,
+  canEditCrop,
+  CROP_PINS_NOTE,
+  cropDoneMessage,
+  LAST_PHOTO_NOTE,
+  PHOTO_DONE,
+  photoFailure,
+  pinAction,
+  type PhotoMutation,
+} from '../lib/profilePhotos';
 import { useResource } from '../lib/useResource';
 import { useSingleFlight } from '../lib/useSingleFlight';
 import { useStreamRefresh } from '../realtime/StreamContext';
@@ -19,6 +30,7 @@ import { mutationFailure, RefreshError, SIGNED_URL_REFRESH_MS } from './common';
  * 등록된 사람 상세의 "합쳐진 사진" (R2, 사용자 요청 12-04 — 서버 R2 묶음으로 계약 확정, lib/profilePhotos.ts).
  * 이 사람에 합쳐진 후보 사진을 작은 격자로 보여 주고(대표 사진 표시), 누르면 크게 보기 + [대표 사진으로] [이 사람에서 빼기].
  * 빼기는 확인 단계를 거친다(같은 대화상자 안에서 — 대화상자를 겹쳐 열지 않는다).
+ * 대표 사진에는 [보일 부분 바꾸기] — 원형 아바타에 보일 부분 고르기 단계(같은 대화상자 안, 사용자 결정 c 12-04).
  * 옛 서버(경로 없음 → 404)에서는 이 칸 전체를 숨긴다. 사람 자체가 없어진 404 는 이벤트 목록 쪽이 "찾을 수 없음" 으로 처리한다.
  */
 
@@ -147,8 +159,8 @@ export function ProfilePhotos({ profile, onChanged }: Props) {
           count={list.length}
           onExpired={photos.reloadSoon}
           onClose={() => close(true)}
-          onDone={(action) => {
-            toast.push(PHOTO_DONE[action], 'success');
+          onDone={(action, note) => {
+            toast.push(note?.message ?? PHOTO_DONE[action], note?.tone ?? 'success');
             if (action === 'detach') {
               const id = current.eventId;
               setHidden((prev) => new Set(prev).add(id));
@@ -174,7 +186,8 @@ interface DialogProps {
   count: number;
   onExpired: () => void;
   onClose: () => void;
-  onDone: (action: PhotoMutation) => void;
+  /** note = 기본 성공 문구 대신 보일 토스트 (영역 저장 — 서버가 영역을 모르는 경우 등) */
+  onDone: (action: PhotoMutation, note?: { message: string; tone: 'success' | 'error' }) => void;
   /** 이미 바뀌어 할 수 없음 — 닫고 알림 */
   onStale: (message: string) => void;
   /** 대화상자 안 문구로 알린 실패 — 목록만 다시 */
@@ -188,16 +201,17 @@ interface Frozen {
 }
 
 function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpired, onClose, onDone, onStale, onConflict }: DialogProps) {
-  const [step, setStep] = useState<'view' | 'confirm'>('view');
+  const [step, setStep] = useState<'view' | 'confirm' | 'crop'>('view');
   const [error, setError] = useState<string | null>(null);
   /**
    * 요청 중에는 누른 순간의 사진·개수·대표 지정 여부로 그린다 — 자기 요청의 SSE 재조회가 응답보다 먼저 오면
    * 대표 표시·"마지막 사진" 안내가 잠깐 틀리게 번쩍이므로 (검토 S2). 실패하면 풀어 최신 값으로.
    */
   const [frozen, setFrozen] = useState<Frozen | null>(null);
-  /** 확인 단계에서 취소하면 "이 사람에서 빼기" 로 포커스를 돌려준다 */
-  const [refocusDetach, setRefocusDetach] = useState(false);
+  /** 확인·영역 단계에서 돌아오면 그 단계를 연 버튼("이 사람에서 빼기"·"보일 부분 바꾸기")으로 포커스를 돌려준다 */
+  const [refocus, setRefocus] = useState<'detach' | 'crop' | null>(null);
   const detachRef = useRef<HTMLButtonElement>(null);
+  const cropRef = useRef<HTMLButtonElement>(null);
   const { busy, run } = useSingleFlight();
   const lastNoteId = useId();
   const photo = frozen?.photo ?? livePhoto;
@@ -207,25 +221,25 @@ function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpi
   const pin = pinAction(photo, pinned);
 
   useEffect(() => {
-    if (step === 'view' && refocusDetach) {
-      setRefocusDetach(false);
-      detachRef.current?.focus();
+    if (step === 'view' && refocus) {
+      setRefocus(null);
+      (refocus === 'crop' ? cropRef : detachRef).current?.focus();
     }
-  }, [step, refocusDetach]);
+  }, [step, refocus]);
 
-  function backToView() {
+  function backToView(from: 'detach' | 'crop' = 'detach') {
     setStep('view');
-    setRefocusDetach(true);
+    setRefocus(from);
   }
 
-  function mutate(action: PhotoMutation, call: () => Promise<unknown>) {
+  function mutate(action: PhotoMutation, call: () => Promise<unknown>, note?: (result: unknown) => { message: string; tone: 'success' | 'error' }) {
     setError(null);
     const at: Frozen = { photo, count, pinned };
     void run(async () => {
       setFrozen(at);
       try {
-        await call();
-        onDone(action);
+        const result = await call();
+        onDone(action, note?.(result));
       } catch (err) {
         setFrozen(null);
         const rule = err instanceof ApiError ? photoFailure(action, err.status, at.count, err.type) : null;
@@ -233,7 +247,7 @@ function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpi
           if (rule.close) onStale(rule.message);
           else {
             setError(rule.message);
-            if (action === 'detach') backToView();
+            if (action === 'detach') backToView('detach');
             onConflict();
           }
           return;
@@ -247,7 +261,7 @@ function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpi
 
   if (step === 'confirm') {
     return (
-      <Dialog title={`이 사진을 ‘${profile.name}’에서 뺄까요?`} onClose={backToView} busy={busy}>
+      <Dialog title={`이 사진을 ‘${profile.name}’에서 뺄까요?`} onClose={() => backToView('detach')} busy={busy}>
         <p className="dialog__text">
           이 사진은 <strong>‘후보’ 탭으로 돌아갑니다.</strong> 엣지 카메라의 인식 정보도 남은 사진으로 다시 만들어집니다.
         </p>
@@ -256,7 +270,7 @@ function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpi
         ) : null}
         {error ? <FormMessage tone="error">{error}</FormMessage> : null}
         <div className="dialog__actions">
-          <button type="button" className="btn btn--ghost" onClick={backToView} disabled={busy} autoFocus>
+          <button type="button" className="btn btn--ghost" onClick={() => backToView('detach')} disabled={busy} autoFocus>
             취소
           </button>
           <button
@@ -269,6 +283,30 @@ function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpi
             {busy ? '빼는 중…' : '빼기'}
           </button>
         </div>
+      </Dialog>
+    );
+  }
+
+  if (step === 'crop') {
+    const saveCrop = (crop: SnapshotCrop | null) =>
+      mutate(
+        'crop',
+        () => profileApi.pinSnapshot(profile.profileId, photo.eventId, crop),
+        (result) => cropDoneMessage(result as Profile, crop),
+      );
+    return (
+      <Dialog title="원 안에 보일 부분 고르기" onClose={() => backToView('crop')} busy={busy} wide>
+        {!pinned ? <p className="dialog__text pphotos__note">{CROP_PINS_NOTE}</p> : null}
+        {error ? <FormMessage tone="error">{error}</FormMessage> : null}
+        <AvatarCropEditor
+          url={photo.snapshotUrl}
+          initial={profile.snapshotCrop}
+          alt={`${profile.name} 사진`}
+          busy={busy}
+          onExpired={onExpired}
+          onSave={saveCrop}
+          onCancel={() => backToView('crop')}
+        />
       </Dialog>
     );
   }
@@ -327,6 +365,20 @@ function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpi
             aria-busy={busy || undefined}
           >
             자동 선택으로 되돌리기
+          </button>
+        ) : null}
+        {canEditCrop(photo) ? (
+          <button
+            ref={cropRef}
+            type="button"
+            className="btn btn--secondary"
+            onClick={() => {
+              setError(null);
+              setStep('crop');
+            }}
+            disabled={busy}
+          >
+            보일 부분 바꾸기
           </button>
         ) : null}
         <button type="button" className="btn btn--primary" onClick={onClose} disabled={busy} autoFocus>

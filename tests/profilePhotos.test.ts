@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   canDetach,
+  canEditCrop,
+  cropDoneMessage,
+  PHOTO_DONE,
   LAST_PHOTO_NOTE,
   photoFailure,
   pinAction,
@@ -80,5 +83,29 @@ describe('photoFailure', () => {
     assert.equal(photoFailure('detach', 500, 3), null);
     assert.equal(photoFailure('pin', 400, 3), null);
     assert.equal(photoFailure('unpin', 409, 3), null);
+  });
+});
+
+describe('보일 부분 고르기 (12-04)', () => {
+  test('canEditCrop: 대표 사진이고 파일이 있을 때만', () => {
+    assert.equal(canEditCrop({ representative: true, snapshotUrl: 'https://x/a.jpg' }), true);
+    assert.equal(canEditCrop({ representative: true, snapshotUrl: null }), false);
+    assert.equal(canEditCrop({ representative: false, snapshotUrl: 'https://x/a.jpg' }), false);
+  });
+
+  test('crop 실패: 404 닫기, 409 사진 없음 문구(대표 지정과 같음), 400 다시 고르기', () => {
+    assert.equal(photoFailure('crop', 404, 2)?.close, true);
+    assert.deepEqual(photoFailure('crop', 409, 2, PROBLEM_SNAPSHOT_UNAVAILABLE), photoFailure('pin', 409, 2, PROBLEM_SNAPSHOT_UNAVAILABLE));
+    assert.equal(photoFailure('crop', 400, 2)?.close, false);
+    assert.equal(photoFailure('pin', 400, 2), null);
+  });
+
+  test('cropDoneMessage: 서버가 영역을 모르면(응답에 snapshotCrop 없음) 성공처럼 말하지 않는다', () => {
+    const crop = { x: 0, y: 0, w: 1, h: 0.4 };
+    assert.deepEqual(cropDoneMessage({ snapshotCrop: crop }, crop), { message: PHOTO_DONE.crop, tone: 'success' });
+    assert.equal(cropDoneMessage({}, crop).tone, 'error');
+    // 기본으로 되돌리기(null)는 옛 서버에서도 결과가 같다(영역 없음)
+    assert.equal(cropDoneMessage({}, null).tone, 'success');
+    assert.equal(cropDoneMessage({ snapshotCrop: null }, null).tone, 'success');
   });
 });

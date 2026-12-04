@@ -6,6 +6,11 @@ import {
   cropFromView,
   defaultView,
   keyStep,
+  maxZoom,
+  overlayPath,
+  circleOf,
+  pinchZoom,
+  wheelZoom,
   MAX_ZOOM,
   moveBy,
   sameView,
@@ -112,5 +117,62 @@ describe('validCrop — 서버 값 그리기 전 안전장치 (서버 검증 규
 
   test('toViewBox', () => {
     assert.equal(toViewBox({ x: 0, y: 0.1, w: 1, h: 0.4 }), '0 0.1 1 0.4');
+  });
+});
+
+describe('maxZoom — 서버 하한(짧은 변 0.05)을 지키는 확대 상한', () => {
+  test('보통 사진은 6×', () => {
+    assert.equal(maxZoom(TALL), MAX_ZOOM);
+    assert.equal(maxZoom(WIDE), MAX_ZOOM);
+  });
+
+  test('아주 길쭉한 사진은 더 낮게 — 상한에서도 저장 값이 서버 검증을 통과', () => {
+    const veryTall = 100 / 600;
+    assert.ok(maxZoom(veryTall) < MAX_ZOOM);
+    const c = cropFromView({ cx: 0.5, cy: 0.5, zoom: 99 }, veryTall);
+    assert.ok(validCrop(c), JSON.stringify(c));
+  });
+});
+
+describe('cropFromView 반올림 뒤에도 사진 안 (서버 400 방지)', () => {
+  test('여러 위치·확대·비율에서 언제나 validCrop 통과, x+w ≤ 1, y+h ≤ 1', () => {
+    for (const aspect of [TALL, WIDE, 1, 3 / 7, 16 / 9, 0.31]) {
+      for (const zoom of [1, 1.37, 2.9, 6]) {
+        for (const cx of [0, 0.33335, 0.5, 0.77777, 1]) {
+          for (const cy of [0, 0.16665, 0.5, 0.99999, 1]) {
+            const c = cropFromView({ cx, cy, zoom }, aspect);
+            assert.ok(validCrop(c), `${aspect} ${zoom} ${cx} ${cy} → ${JSON.stringify(c)}`);
+            assert.ok(c.x + c.w <= 1 + 1e-9 && c.y + c.h <= 1 + 1e-9);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('wheelZoom·pinchZoom', () => {
+  test('휠 위로(음수) = 확대, 아래로 = 축소, 줄 단위도 같은 방향', () => {
+    assert.ok(wheelZoom(2, -100) > 2);
+    assert.ok(wheelZoom(2, 100) < 2);
+    assert.ok(wheelZoom(2, -3, 1) > 2);
+  });
+
+  test('핀치: 손가락 거리 비율만큼, 이상한 거리면 그대로', () => {
+    close(pinchZoom(2, 100, 150), 3);
+    assert.equal(pinchZoom(2, 0, 150), 2);
+    assert.equal(pinchZoom(2, 100, Number.NaN), 2);
+  });
+});
+
+describe('overlayPath·circleOf — 편집기 겹침 그림', () => {
+  test('바깥 사각형 + 원(두 반원 호) 경로, 원은 보기 영역과 같은 크기', () => {
+    const v = { cx: 0.5, cy: 0.5, zoom: 2 };
+    const path = overlayPath(v, TALL);
+    assert.ok(path.startsWith('M0 0H1V1H0Z M'));
+    assert.equal((path.match(/A/g) ?? []).length, 2);
+    const c = circleOf(v, TALL);
+    const crop = cropFromView(v, TALL);
+    close(c.rx * 2, crop.w);
+    close(c.ry * 2, crop.h);
   });
 });

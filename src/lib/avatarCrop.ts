@@ -38,10 +38,23 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
+function safeAspect(aspect: number): number {
+  return Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+}
+
+/**
+ * 이 사진에서 허용하는 최대 확대. 기본 6× 이지만, 아주 길쭉한 사진은 정사각형의 짧은 정규화 변이
+ * 서버 하한 0.05 아래로 내려가지 않게 더 낮춘다 (짧은 정규화 변 = min(a, 1/a) / zoom).
+ */
+export function maxZoom(aspect: number): number {
+  const a = safeAspect(aspect);
+  return Math.max(1, Math.min(MAX_ZOOM, Math.min(a, 1 / a) / MIN_SIDE));
+}
+
 /** 확대를 1–6 으로, 원이 사진 밖으로 나가지 않게 중심을 맞춘다. aspect 가 이상하면 1(정사각)로 본다. */
 export function clampView(view: CropView, aspect: number): CropView {
-  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
-  const zoom = clamp(Number.isFinite(view.zoom) ? view.zoom : 1, 1, MAX_ZOOM);
+  const a = safeAspect(aspect);
+  const zoom = clamp(Number.isFinite(view.zoom) ? view.zoom : 1, 1, maxZoom(a));
   const { w, h } = sides(zoom, a);
   const cx = clamp(Number.isFinite(view.cx) ? view.cx : 0.5, w / 2, 1 - w / 2);
   const cy = clamp(Number.isFinite(view.cy) ? view.cy : 0.5, h / 2, 1 - h / 2);
@@ -53,18 +66,22 @@ export function defaultView(aspect: number): CropView {
   return clampView({ cx: 0.5, cy: 0, zoom: 1 }, aspect);
 }
 
-/** 보기 → 저장할 사각형 (소수 4자리) */
+/** 보기 → 저장할 사각형 (소수 4자리). 반올림 뒤에도 x+w ≤ 1, y+h ≤ 1 이 되게 위치를 다시 맞춘다(서버 검증 400 방지). */
 export function cropFromView(view: CropView, aspect: number): SnapshotCrop {
-  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const a = safeAspect(aspect);
   const v = clampView(view, a);
-  const { w, h } = sides(v.zoom, a);
+  const sz = sides(v.zoom, a);
   const round = (n: number) => Math.round(n * 10000) / 10000;
-  return { x: round(v.cx - w / 2), y: round(v.cy - h / 2), w: round(w), h: round(h) };
+  const w = Math.min(1, round(sz.w));
+  const h = Math.min(1, round(sz.h));
+  const x = clamp(round(v.cx - sz.w / 2), 0, round(1 - w));
+  const y = clamp(round(v.cy - sz.h / 2), 0, round(1 - h));
+  return { x, y, w, h };
 }
 
 /** 저장된 사각형 → 보기 (편집기를 열 때). 확대는 너비로 계산하고 clampView 로 맞춘다. */
 export function viewFromCrop(crop: SnapshotCrop, aspect: number): CropView {
-  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const a = safeAspect(aspect);
   const shortSide = Math.min(1, 1 / a);
   return clampView({ cx: crop.x + crop.w / 2, cy: crop.y + crop.h / 2, zoom: shortSide / crop.w }, a);
 }
@@ -81,7 +98,8 @@ export function zoomTo(view: CropView, zoom: number, aspect: number): CropView {
 
 /** 키보드 이동 한 번 = 원 지름의 5 % (Shift 25 %) — 확대할수록 잘게 움직인다 */
 export function keyStep(view: CropView, aspect: number, big: boolean): { dx: number; dy: number } {
-  const { w, h } = sides(clamp(view.zoom, 1, MAX_ZOOM), Number.isFinite(aspect) && aspect > 0 ? aspect : 1);
+  const a = safeAspect(aspect);
+  const { w, h } = sides(clamp(view.zoom, 1, maxZoom(a)), a);
   const f = big ? 0.25 : 0.05;
   return { dx: w * f, dy: h * f };
 }
@@ -108,4 +126,42 @@ export function validCrop(raw: unknown): SnapshotCrop | null {
 /** SVG viewBox 문자열 */
 export function toViewBox(crop: SnapshotCrop): string {
   return `${crop.x} ${crop.y} ${crop.w} ${crop.h}`;
+}
+
+/** 마우스 휠 한 번 → 새 확대 (위로 굴리면 확대). deltaMode 1(줄 단위)은 16 px 로 본다. clampView 가 상한을 맞춘다. */
+export function wheelZoom(zoom: number, deltaY: number, deltaMode = 0): number {
+  const px = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY;
+  return zoom * Math.exp(-px / 500);
+}
+
+/** 두 손가락 핀치 → 새 확대 (시작 거리 대비 지금 거리) */
+export function pinchZoom(startZoom: number, startDistance: number, distance: number): number {
+  if (!(startDistance > 0) || !(distance > 0)) return startZoom;
+  return startZoom * (distance / startDistance);
+}
+
+/**
+ * 편집기 겹침 그림(viewBox 0 0 1 1, preserveAspectRatio none)의 "원 바깥 어둡게" 경로 — 사진 전체 사각형에서
+ * 원(정규화 좌표로는 타원, 픽셀로는 원)을 evenodd 로 뚫는다. mask·id 없이 그려서 겹침 SVG 가 여러 개여도 충돌이 없다.
+ */
+export function overlayPath(view: CropView, aspect: number): string {
+  const a = safeAspect(aspect);
+  const v = clampView(view, a);
+  const { w, h } = sides(v.zoom, a);
+  const rx = w / 2;
+  const ry = h / 2;
+  const f = (n: number) => Number(n.toFixed(5));
+  return (
+    `M0 0H1V1H0Z M${f(v.cx - rx)} ${f(v.cy)}` +
+    `A${f(rx)} ${f(ry)} 0 1 0 ${f(v.cx + rx)} ${f(v.cy)}` +
+    `A${f(rx)} ${f(ry)} 0 1 0 ${f(v.cx - rx)} ${f(v.cy)}Z`
+  );
+}
+
+/** 원 테두리(같은 겹침 SVG 안의 ellipse) 값 */
+export function circleOf(view: CropView, aspect: number): { cx: number; cy: number; rx: number; ry: number } {
+  const a = safeAspect(aspect);
+  const v = clampView(view, a);
+  const { w, h } = sides(v.zoom, a);
+  return { cx: v.cx, cy: v.cy, rx: w / 2, ry: h / 2 };
 }

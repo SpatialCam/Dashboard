@@ -1,4 +1,4 @@
-import type { ProfileUnknown } from '../api/types';
+import type { Profile, ProfileUnknown, SnapshotCrop } from '../api/types';
 
 /*
  * 등록된 사람 상세의 "합쳐진 사진" (R2, 사용자 요청 12-04): 사진 한 장을 이 사람에서 빼기(→ 후보 탭으로 돌아감),
@@ -37,7 +37,8 @@ export function pinAction(photo: Pick<ProfileUnknown, 'representative' | 'snapsh
   return { kind: 'pin' };
 }
 
-export type PhotoMutation = 'detach' | 'pin' | 'unpin';
+/** crop = 대표 사진의 원형 아바타에 보일 부분 저장 (같은 eventId 로 PUT + crop, 12-04) */
+export type PhotoMutation = 'detach' | 'pin' | 'unpin' | 'crop';
 
 /** 서버 R2 409 ProblemDetail type (12-04 확정). 이유 없는 기존 409 는 type 이 없다. */
 export const PROBLEM_LAST_CANDIDATE = 'urn:spatialcam:problem:last-candidate';
@@ -75,8 +76,10 @@ export function photoFailure(
     }
     return null;
   }
-  if (action === 'pin') {
+  if (action === 'pin' || action === 'crop') {
     if (status === 404) return { close: true, message: '이 사진은 더 이상 이 사람의 사진이 아닙니다.' };
+    // 영역 값이 서버 검증(범위·최소 크기)에 걸림 — 화면이 같은 규칙으로 만들므로 드물다. 다시 고르게 둔다
+    if (action === 'crop' && status === 400) return { close: false, message: '보일 부분을 저장하지 못했습니다. 다시 골라 주세요.' };
     // 서버의 PUT 409 는 snapshot-unavailable 하나뿐 — type 이 없어도(옛 초안) 같은 문구
     if (status === 409) return { close: false, message: SNAPSHOT_UNAVAILABLE_MESSAGE };
     return null;
@@ -90,4 +93,26 @@ export const PHOTO_DONE: Record<PhotoMutation, string> = {
   detach: '사진을 이 사람에서 뺐습니다. ‘후보’ 탭에서 다시 볼 수 있습니다.',
   pin: '대표 사진을 바꿨습니다.',
   unpin: '대표 사진을 자동 선택(가장 최근 사진)으로 되돌렸습니다.',
+  crop: '원 안에 보일 부분을 저장했습니다.',
 };
+
+/**
+ * "보일 부분 바꾸기" 버튼을 보일까: 지금 대표 사진이고 사진 파일이 있을 때만 (사용자 결정 c — 대표 지정 뒤 별도 버튼).
+ * 자동으로 고른 대표에도 보인다 — 저장하면(PUT) 그 사진이 대표로 고정된다(CROP_PINS_NOTE 로 미리 알린다).
+ */
+export function canEditCrop(photo: Pick<ProfileUnknown, 'representative' | 'snapshotUrl'>): boolean {
+  return photo.representative && !!photo.snapshotUrl;
+}
+
+export const CROP_PINS_NOTE = '저장하면 이 사진이 대표 사진으로 고정됩니다(새 사진이 와도 자동으로 바뀌지 않습니다).';
+
+/**
+ * 영역 저장 성공 토스트. 영역을 보냈는데 응답에 snapshotCrop 필드가 아예 없으면 서버가 아직 영역을 모르는 것이다
+ * (옛 서버는 crop 을 무시하고 대표만 정한다) — 성공처럼 말하지 않는다.
+ */
+export function cropDoneMessage(response: Pick<Profile, 'snapshotCrop'>, sent: SnapshotCrop | null): { message: string; tone: 'success' | 'error' } {
+  if (sent !== null && !('snapshotCrop' in response)) {
+    return { message: '서버가 아직 보일 부분 저장을 지원하지 않아 기본 모습으로 보입니다.', tone: 'error' };
+  }
+  return { message: sent === null ? '원 안에 보일 부분을 기본(위쪽 가운데)으로 되돌렸습니다.' : PHOTO_DONE.crop, tone: 'success' };
+}

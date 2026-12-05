@@ -19,6 +19,8 @@ import {
   recordingStart,
   resumeAfterReload,
   SEEK_STEP_SEC,
+  stayClock,
+  stayDisplaySeconds,
   stayPosition,
   stayTime,
   stayTotal,
@@ -239,6 +241,24 @@ describe('끝난 체류 자체 컨트롤 — 체류 구간 기준 (12-05 사용�
     assert.equal(formatClock(3723), '1:02:03');
     assert.equal(formatClock(Number.NaN), '0:00');
     assert.equal(stayValueText(12.4, 30.733), '12초 / 31초');
+    assert.equal(stayValueText(30.733, 30.733), '31초 / 31초');
+  });
+
+  test('막대 옆 전체 길이는 아래 안내문과 같은 반올림, 현재 위치는 내림 — 끝에서는 전체와 같다 (verify1204 12-05)', () => {
+    // 30.733 s 체류: 안내문 "(31초)" 와 막대 옆 전체가 같은 값
+    assert.equal(recordingNote(stay, false), '머문 시간 전체 영상 (31초)입니다.');
+    assert.equal(stayClock(0, 30.733), '0:00 / 0:31');
+    assert.equal(stayClock(26.79, 30.733), '0:26 / 0:31');
+    assert.equal(stayClock(30.5, 30.733), '0:30 / 0:31');
+    assert.equal(stayClock(30.733, 30.733), '0:31 / 0:31');
+    assert.equal(stayClock(30.7, 30.733), '0:31 / 0:31', 'outSec 여유 안이면 끝');
+    // 내림해도 전체를 넘지 않는다 (30.2 s → 전체 0:30)
+    assert.equal(stayClock(30.1, 30.2), '0:30 / 0:30');
+    assert.equal(stayClock(300, 300), '5:00 / 5:00');
+    assert.equal(stayClock(Number.NaN, 30.733), '0:00 / 0:31');
+    assert.deepEqual(stayDisplaySeconds(12.9, 30.733), { elapsed: 12, total: 31 });
+    const player = readFileSync(new URL('../src/components/RecordingPlayer.tsx', import.meta.url), 'utf8');
+    assert.ok(player.includes('{stayClock(shownPos, total)}'));
     assert.equal(stayValueText(0, 300), '0초 / 5분');
     assert.equal(SEEK_STEP_SEC, 5);
   });

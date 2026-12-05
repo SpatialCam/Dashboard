@@ -174,9 +174,28 @@ export function formatClock(sec: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+/**
+ * 막대 옆·화면 낭독기에 쓰는 초 단위 값. 전체 길이는 아래 안내문(recordingNote → formatLength)과 같은 반올림 —
+ * 30.733 s 를 한쪽은 "0:30", 다른 쪽은 "31초" 로 적지 않게(verify1204 화면 확인 12-05). 현재 위치는 내림(시계처럼),
+ * 다만 끝에 닿으면 전체와 같은 값("0:31 / 0:31").
+ */
+export function stayDisplaySeconds(position: number, total: number): { elapsed: number; total: number } {
+  const whole = Math.max(0, Math.round(Number.isFinite(total) ? total : 0));
+  const p = Number.isFinite(position) ? Math.max(0, position) : 0;
+  const atEnd = p >= total - OUT_EPS;
+  return { elapsed: atEnd ? whole : Math.min(whole, Math.floor(p)), total: whole };
+}
+
+/** 막대 옆 경과/전체 ("0:12 / 0:31") */
+export function stayClock(position: number, total: number): string {
+  const d = stayDisplaySeconds(position, total);
+  return `${formatClock(d.elapsed)} / ${formatClock(d.total)}`;
+}
+
 /** 화면 낭독기가 읽는 막대 값 ("12초 / 31초") */
 export function stayValueText(position: number, total: number): string {
-  return `${formatLength(Math.floor(Math.max(0, position)))} / ${formatLength(total)}`;
+  const d = stayDisplaySeconds(position, total);
+  return `${formatLength(d.elapsed)} / ${formatLength(d.total)}`;
 }
 
 export type FullscreenMode = 'element' | 'video' | 'none';

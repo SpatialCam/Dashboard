@@ -7,7 +7,6 @@ import { isStatus } from '../lib/errors';
 import {
   choosePlayer,
   clampToStay,
-  formatClock,
   fullscreenMode,
   LIVE_SYNC_SEGMENTS,
   leaveMomentSec,
@@ -17,6 +16,7 @@ import {
   recordingStart,
   resumeAfterReload,
   SEEK_STEP_SEC,
+  stayClock,
   stayPosition,
   stayTime,
   stayTotal,
@@ -517,7 +517,7 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
               />
             </span>
             <span className="rp__time" aria-hidden="true">
-              {formatClock(shownPos)} / {formatClock(total)}
+              {stayClock(shownPos, total)}
             </span>
             <button type="button" className="rp__btn" aria-label="음소거" aria-pressed={muted} onClick={toggleMute}>
               <svg viewBox="0 0 24 24" aria-hidden="true">

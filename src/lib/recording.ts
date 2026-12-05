@@ -61,12 +61,13 @@ export function validRecording(raw: unknown): Recording | null {
 }
 
 /**
- * 체류 대표 사진 링크 (서버 예정 필드 recording.keyframeUrl — 12-05, 확정 전). 쓸 수 있는 녹화일 때만, 빈 값·문자열이
- * 아닌 값·필드 없음(옛 서버)은 null → 카드는 "미리보기 없음". 링크는 clip.keyframeUrl 처럼 useSignedSrc 를 거쳐 img 로만 쓴다.
+ * 체류 대표 사진 링크 (서버 recording.posterUrl — 같은 체류 STARTED 클립의 keyframe, 12-05). 쓸 수 있는 녹화일 때만,
+ * 빈 값·문자열이 아닌 값·필드 없음(옛 서버)은 null → 카드는 "미리보기 없음". clip.keyframeUrl 과 같은 서명 링크(10분)라
+ * 같은 방식으로 다룬다 — useSignedSrc 를 거쳐 img 로만, 만료되면 목록 재조회.
  */
-export function recordingKeyframe(raw: unknown): string | null {
+export function recordingPoster(raw: unknown): string | null {
   if (!validRecording(raw)) return null;
-  const url = (raw as Record<string, unknown>).keyframeUrl;
+  const url = (raw as Record<string, unknown>).posterUrl;
   return typeof url === 'string' && url.trim() !== '' ? url : null;
 }
 

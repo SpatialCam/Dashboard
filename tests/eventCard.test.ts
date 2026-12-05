@@ -182,22 +182,33 @@ describe('cardThumb — 그리드 카드 썸네일 (D2)', () => {
     assert.equal(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: liveRec }).emptyLabel, '실시간 영상');
   });
 
-  test('녹화에 대표 사진(recording.keyframeUrl, 서버 예정)이 있으면 그 사진, 없거나 빈 값이면 자리 표시', () => {
-    const withKey = { ...endedRec, keyframeUrl: '/api/events/cam-1-1-1/keyframe' };
+  test('녹화에 대표 사진(recording.posterUrl — 같은 체류 STARTED 의 서명 링크)이 있으면 그 사진, 없거나 빈 값이면 자리 표시', () => {
+    const withKey = { ...endedRec, posterUrl: 'https://x/started-k.jpg?X-Amz-Expires=600' };
     assert.deepEqual(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: withKey }), {
-      url: '/api/events/cam-1-1-1/keyframe',
+      url: 'https://x/started-k.jpg?X-Amz-Expires=600',
       fit: 'cover',
       emptyLabel: '미리보기 없음',
     });
-    for (const keyframeUrl of [null, '', '  ']) {
-      assert.equal(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: { ...endedRec, keyframeUrl } }).url, null);
+    // 진행 중인 체류(STARTED 카드)도 같은 값, 자리 표시 문구만 다르다
+    assert.deepEqual(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: { ...liveRec, posterUrl: 'https://x/p.jpg' } }), {
+      url: 'https://x/p.jpg',
+      fit: 'cover',
+      emptyLabel: '실시간 영상',
+    });
+    for (const posterUrl of [null, '', '  ']) {
+      assert.equal(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: { ...endedRec, posterUrl } }).url, null);
     }
+    // 취소된 이름(keyframeUrl)은 읽지 않는다
+    assert.equal(
+      cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: { ...endedRec, keyframeUrl: 'https://x/old.jpg' } as never }).url,
+      null,
+    );
     // 클립의 대표 프레임이 먼저, 쓸 수 없는 녹화의 사진은 쓰지 않는다
     assert.equal(
       cardThumb({ type: 'LOITERING', clip: clip('https://x/k.jpg'), snapshotUrl: null, recording: withKey }).url,
       'https://x/k.jpg',
     );
-    const bad = { hls: '//evil.example/index.m3u8', live: false, inSec: 0, outSec: 10, keyframeUrl: 'https://x/z.jpg' };
+    const bad = { hls: '//evil.example/index.m3u8', live: false, inSec: 0, outSec: 10, posterUrl: 'https://x/z.jpg' };
     assert.equal(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: bad }).url, null);
   });
 

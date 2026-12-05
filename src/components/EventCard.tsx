@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { eventApi } from '../api/endpoints';
 import type { Clip, FeedEvent } from '../api/types';
 import {
+  cardMedia,
   cardThumb,
   companionsLine,
   formatDwell,
@@ -103,7 +104,8 @@ export function EventCard({
 }: EventCardProps) {
   const info = typeInfo(e);
   const subject = subjectLabel(e);
-  const photoOnly = !e.clip && isPhotoOnly(e.type);
+  /** 썸네일 배지 — 클립뿐 아니라 체류 전체 녹화도 영상으로 센다 (lib/eventKinds.ts cardMedia) */
+  const media = cardMedia(e);
   // 서버 렌더러 문장이 동반 대상을 이미 담으면 "함께:" 줄은 숨긴다 (companionsLine, 사용자 결정 B)
   const companions = companionsLine(e);
   /** 자리 떠남이면 "12분 머묾" (서버 dwellSec 이 있을 때만) */
@@ -130,14 +132,14 @@ export function EventCard({
           <CardThumbnail event={e} icon={info.icon} onExpired={onExpired} />
           <span className="evc__badges">
             {highlight ? <span className="pill pill--new">새 이벤트</span> : <span />}
-            {e.clip ? (
+            {media === 'video' || media === 'live' ? (
               <span className="evc__kind">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M8 5v14l11-7L8 5Z" />
                 </svg>
-                영상
+                {media === 'live' ? '실시간' : '영상'}
               </span>
-            ) : photoOnly && e.snapshotUrl ? (
+            ) : media === 'photo' ? (
               <span className="evc__kind">사진</span>
             ) : null}
           </span>

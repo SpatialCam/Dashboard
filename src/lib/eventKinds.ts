@@ -1,4 +1,5 @@
 import type { FeedEvent, PageCursor } from '../api/types';
+import { validRecording } from './recording';
 
 /*
  * 이벤트 종류·대상 클래스의 화면 표기 (EventCard 와 테스트가 같이 쓴다).
@@ -56,12 +57,33 @@ export interface CardThumb {
 
 /**
  * 영상이 있으면 그 대표 프레임(clip.keyframeUrl — 펼친 영상의 poster 와 같은 객체), 처음 보는 사람은 스냅샷 사진.
- * 영상 종류인데 클립이 아직 없으면 "영상 도착 전"(피드는 도착 신호로 다시 받아 자동으로 채워진다).
+ * 클립이 없어도 체류 전체 녹화(recording)가 있으면 영상은 있는 것이다 — 조각 녹화가 덮은 체류 끝(자리 떠남)은
+ * clip 이 null 이고 recording 만 온다(12-05, 엣지 조각 녹화). 녹화에는 대표 프레임이 없어 자리 표시에 "미리보기 없음",
+ * 진행 중이면 "실시간 영상". 클립도 녹화도 없을 때만 "영상 도착 전"(피드는 도착 신호로 다시 받아 자동으로 채워진다).
  */
-export function cardThumb(e: Pick<FeedEvent, 'type' | 'clip' | 'snapshotUrl'>): CardThumb {
+export function cardThumb(e: Pick<FeedEvent, 'type' | 'clip' | 'snapshotUrl' | 'recording'>): CardThumb {
   if (e.clip) return { url: e.clip.keyframeUrl, fit: 'cover', emptyLabel: '미리보기 없음' };
+  const rec = validRecording(e.recording);
+  if (rec) return { url: null, fit: 'cover', emptyLabel: rec.live ? '실시간 영상' : '미리보기 없음' };
   if (isPhotoOnly(e.type)) return { url: e.snapshotUrl, fit: 'top', emptyLabel: '사진 도착 전' };
   return { url: null, fit: 'cover', emptyLabel: '영상 도착 전' };
+}
+
+/** 카드 썸네일 오른쪽 위 배지: 영상 · 실시간(진행 중인 체류 녹화) · 사진 · 없음 */
+export type CardMedia = 'video' | 'live' | 'photo' | null;
+
+/**
+ * 배지는 "눌렀을 때 무엇이 열리는가" 를 따른다.
+ * - 진행 중인 체류 녹화가 있으면 "실시간" — 클립이 함께 있어도 대화상자는 녹화(라이브)로 열린다.
+ * - 클립이 있거나 끝난 체류 녹화가 있으면 "영상" (clip 만 보면 조각 녹화가 덮은 카드가 영상 없음으로 보였다 — 12-05).
+ * - 처음 보는 사람은 사진이 도착했을 때만 "사진".
+ * 쓸 수 없는 recording 값(validRecording 이 버림)은 없는 것으로 본다 — 대화상자와 같은 규칙.
+ */
+export function cardMedia(e: Pick<FeedEvent, 'type' | 'clip' | 'snapshotUrl' | 'recording'>): CardMedia {
+  const rec = validRecording(e.recording);
+  if (rec?.live) return 'live';
+  if (e.clip || rec) return 'video';
+  return isPhotoOnly(e.type) && e.snapshotUrl ? 'photo' : null;
 }
 
 /** COCO person. 엣지 Re-ID·서버 이름 풀이는 사람만 한다. */

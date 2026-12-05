@@ -1,5 +1,5 @@
 import type { FeedEvent, PageCursor } from '../api/types';
-import { validRecording } from './recording';
+import { recordingKeyframe, validRecording } from './recording';
 
 /*
  * 이벤트 종류·대상 클래스의 화면 표기 (EventCard 와 테스트가 같이 쓴다).
@@ -64,7 +64,8 @@ export interface CardThumb {
 export function cardThumb(e: Pick<FeedEvent, 'type' | 'clip' | 'snapshotUrl' | 'recording'>): CardThumb {
   if (e.clip) return { url: e.clip.keyframeUrl, fit: 'cover', emptyLabel: '미리보기 없음' };
   const rec = validRecording(e.recording);
-  if (rec) return { url: null, fit: 'cover', emptyLabel: rec.live ? '실시간 영상' : '미리보기 없음' };
+  // 서버가 체류 대표 사진(같은 체류 STARTED 의 사진)을 주면 그것으로 — 예정 필드, 없으면(옛 서버) 자리 표시
+  if (rec) return { url: recordingKeyframe(e.recording), fit: 'cover', emptyLabel: rec.live ? '실시간 영상' : '미리보기 없음' };
   if (isPhotoOnly(e.type)) return { url: e.snapshotUrl, fit: 'top', emptyLabel: '사진 도착 전' };
   return { url: null, fit: 'cover', emptyLabel: '영상 도착 전' };
 }

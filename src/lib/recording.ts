@@ -60,6 +60,16 @@ export function validRecording(raw: unknown): Recording | null {
   return { hls: r.hls, live: false, inSec: r.inSec, outSec: r.outSec };
 }
 
+/**
+ * 체류 대표 사진 링크 (서버 예정 필드 recording.keyframeUrl — 12-05, 확정 전). 쓸 수 있는 녹화일 때만, 빈 값·문자열이
+ * 아닌 값·필드 없음(옛 서버)은 null → 카드는 "미리보기 없음". 링크는 clip.keyframeUrl 처럼 useSignedSrc 를 거쳐 img 로만 쓴다.
+ */
+export function recordingKeyframe(raw: unknown): string | null {
+  if (!validRecording(raw)) return null;
+  const url = (raw as Record<string, unknown>).keyframeUrl;
+  return typeof url === 'string' && url.trim() !== '' ? url : null;
+}
+
 /** [떠나는 순간] = 나가기 이만큼 전부터 (초) */
 export const LEAVE_LEAD_SEC = 5;
 

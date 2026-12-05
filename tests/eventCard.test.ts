@@ -182,6 +182,25 @@ describe('cardThumb — 그리드 카드 썸네일 (D2)', () => {
     assert.equal(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: liveRec }).emptyLabel, '실시간 영상');
   });
 
+  test('녹화에 대표 사진(recording.keyframeUrl, 서버 예정)이 있으면 그 사진, 없거나 빈 값이면 자리 표시', () => {
+    const withKey = { ...endedRec, keyframeUrl: '/api/events/cam-1-1-1/keyframe' };
+    assert.deepEqual(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: withKey }), {
+      url: '/api/events/cam-1-1-1/keyframe',
+      fit: 'cover',
+      emptyLabel: '미리보기 없음',
+    });
+    for (const keyframeUrl of [null, '', '  ']) {
+      assert.equal(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: { ...endedRec, keyframeUrl } }).url, null);
+    }
+    // 클립의 대표 프레임이 먼저, 쓸 수 없는 녹화의 사진은 쓰지 않는다
+    assert.equal(
+      cardThumb({ type: 'LOITERING', clip: clip('https://x/k.jpg'), snapshotUrl: null, recording: withKey }).url,
+      'https://x/k.jpg',
+    );
+    const bad = { hls: '//evil.example/index.m3u8', live: false, inSec: 0, outSec: 10, keyframeUrl: 'https://x/z.jpg' };
+    assert.equal(cardThumb({ type: 'LOITERING', clip: null, snapshotUrl: null, recording: bad }).url, null);
+  });
+
   test('클립이 있으면 녹화가 있어도 클립의 대표 프레임', () => {
     assert.equal(
       cardThumb({ type: 'LOITERING', clip: clip('https://x/k.jpg'), snapshotUrl: null, recording: endedRec }).url,

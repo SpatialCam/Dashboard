@@ -199,6 +199,12 @@ export interface Recording {
   live: boolean;
   inSec: number;
   outSec: number | null;
+  /**
+   * 이 체류의 대표 사진(같은 체류 STARTED 의 사진) — 12-05 사용자 결정, **서버 예정 필드(이름·모양 확정 전)**.
+   * 조각 녹화가 덮은 자리 떠남 카드는 clip 이 없어 썸네일이 비었다. 옛 서버는 필드 없음 → "미리보기 없음".
+   * validRecording 은 이 값을 옮기지 않는다 — 카드 썸네일만 lib/recording.ts recordingKeyframe 으로 읽는다.
+   */
+  keyframeUrl?: string | null;
 }
 
 /**

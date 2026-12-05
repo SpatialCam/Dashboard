@@ -1990,6 +1990,195 @@ input {
   gap: 6px;
 }
 
+/*
+ * 체류 전체 영상 상자 (RecordingPlayer). 진행 중(.rp)은 기본 controls, 끝난 체류(.rp--own)는 체류 구간 기준 자체 컨트롤.
+ * 컨트롤 줄은 밝은·어두운 테마와 관계없이 어두운 바탕(영상에 붙은 줄) — 전체 화면에서도 같은 모양.
+ */
+.rp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+}
+
+.rp .clip__video {
+  border-radius: 0;
+}
+
+.rp--own .clip__video {
+  cursor: pointer;
+}
+
+.rp:fullscreen {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.rp:fullscreen .clip__video {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  object-fit: contain;
+}
+
+/* 버퍼링 표시 — 영상 가운데 (컨트롤 줄 44px 을 뺀 영역) */
+.rp__wait {
+  position: absolute;
+  inset: 0 0 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.rp__wait .spinner__dot {
+  width: 32px;
+  height: 32px;
+  border-color: rgb(255 255 255 / 35%);
+  border-top-color: #fff;
+}
+
+.rp__controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 0 4px;
+  background: #111;
+  color: #fff;
+}
+
+.rp__btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.rp__btn svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+@media (hover: hover) {
+  .rp__btn:hover {
+    background: rgb(255 255 255 / 14%);
+  }
+}
+
+/* 어두운 줄 위라 테마 색 대신 밝은 고정 색 (검정 바탕 대비 3:1 이상) */
+.rp__btn:focus-visible,
+.rp__range:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: -3px;
+}
+
+.rp__seek {
+  position: relative;
+  flex: 1;
+  min-width: 56px;
+  height: 44px;
+}
+
+/* 막대 그림: 손잡이(14px) 반지름만큼 양쪽을 들여 채움 끝이 손잡이 중심과 맞는다 */
+.rp__track {
+  position: absolute;
+  top: 50%;
+  left: 7px;
+  width: calc(100% - 14px);
+  height: 4px;
+  margin-top: -2px;
+  pointer-events: none;
+}
+
+.rp__track-bg {
+  fill: rgb(255 255 255 / 30%);
+}
+
+.rp__track-fill {
+  fill: #fff;
+}
+
+/* 실제 조작은 기본 range (키보드·터치·화면 낭독기) — 트랙은 투명, 손잡이만 그린다 */
+.rp__range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.rp__range::-webkit-slider-runnable-track {
+  height: 14px;
+  background: transparent;
+}
+
+.rp__range::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.rp__range::-moz-range-track {
+  height: 14px;
+  background: transparent;
+}
+
+.rp__range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.rp__time {
+  flex: none;
+  padding: 0 6px;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .rp__controls {
+    gap: 0;
+    padding: 0;
+  }
+
+  .rp__btn {
+    width: 40px;
+  }
+
+  .rp__time {
+    padding: 0 2px;
+    font-size: 0.72rem;
+  }
+}
+
 .clip-note {
   margin: 0;
   padding: 12px;

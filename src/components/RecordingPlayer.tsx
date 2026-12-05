@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type HlsType from 'hls.js/light';
 import { notifyUnauthorized } from '../api/client';
 import { authApi } from '../api/endpoints';
@@ -6,6 +6,9 @@ import type { Recording } from '../api/types';
 import { isStatus } from '../lib/errors';
 import {
   choosePlayer,
+  clampToStay,
+  formatClock,
+  fullscreenMode,
   LIVE_SYNC_SEGMENTS,
   leaveMomentSec,
   needsReload,
@@ -13,6 +16,12 @@ import {
   recordingNote,
   recordingStart,
   resumeAfterReload,
+  SEEK_STEP_SEC,
+  stayPosition,
+  stayTime,
+  stayTotal,
+  stayValueText,
+  type FullscreenMode,
 } from '../lib/recording';
 
 interface Props {
@@ -42,6 +51,11 @@ const NATIVE_LIVE_BACKOFF_SEC = 3;
  * - 대화상자를 닫으면(언마운트)·오류 화면으로 바뀌면 hls.destroy() + video src 정리 — 조각 요청이 남지 않게.
  * - 401(세션 만료)은 다른 API 요청과 같은 로그인 화면 경로로. 기본 재생은 오류 원인을 알 수 없어 /api/auth/me 로 확인한다.
  * - 재조회로 rec 가 바뀌면 needsReload 일 때만 다시 불러오고, 위치는 resumeAfterReload 로 이어 간다.
+ * - 끝난 체류는 기본 controls 를 끄고 체류 구간(in–out) 기준의 자체 컨트롤을 그린다(12-05 사용자 결정 — 재생 목록은
+ *   10 s 조각을 이은 것이라 체류보다 길어, 기본 막대는 "41초인데 31초까지만 재생" 으로 보였다). 진행 중(live)은 기본
+ *   controls 그대로. 둘은 같은 상자·같은 video 요소를 쓰므로 live → 끝남 전환에서 영상이 다시 만들어지지 않는다.
+ *   막대는 input[type=range](기본 slider — 모바일 화면 낭독기의 증감 제스처는 ARIA 슬라이더에 전달되지 않는다),
+ *   채움은 SVG rect 의 width 속성(CSP: style 속성 없음). 전체 화면은 상자째(자체 컨트롤 유지), iPhone 은 기본 플레이어.
  */
 export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -53,6 +67,23 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
   const recRef = useRef(rec);
   recRef.current = rec;
   const [status, setStatus] = useState<Status>({ kind: 'playing' });
+  /** 자체 컨트롤(끝난 체류): 전체 화면 대상 상자, 영상을 누른 뒤 포커스를 둘 재생 버튼 */
+  const boxRef = useRef<HTMLDivElement>(null);
+  const playButtonRef = useRef<HTMLButtonElement>(null);
+  /** 막대를 끄는 동안에는 timeupdate 가 막대 위치를 되돌리지 않게 */
+  const scrubbing = useRef(false);
+  const [playing, setPlaying] = useState(false);
+  /** 체류 구간 안 위치(초, 0 = inSec) */
+  const [pos, setPos] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fsMode] = useState<FullscreenMode>(() =>
+    fullscreenMode(
+      document.fullscreenEnabled === true && typeof document.documentElement.requestFullscreen === 'function',
+      'webkitEnterFullscreen' in HTMLVideoElement.prototype,
+    ),
+  );
   /** 다시 시도·다시 불러오기 신호 */
   const [attempt, setAttempt] = useState(0);
   /** 다시 불러올 때 이어 갈 위치(null = 처음 규칙)와 자동 재생 */
@@ -211,7 +242,15 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
     if (!active || active === document.body) (retryRef.current ?? fallbackRef.current)?.focus();
   }, [status.kind]);
 
-  function seek(sec: number | null) {
+  // 상자 전체 화면 상태 (자체 컨트롤의 버튼 모양)
+  useEffect(() => {
+    const onChange = () => setFullscreen(document.fullscreenElement !== null && document.fullscreenElement === boxRef.current);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  /** 이동. 아래 버튼([처음부터] 등)은 이동하고 재생, 막대·키보드는 재생 상태를 그대로 둔다(play = false) */
+  function seek(sec: number | null, play = true) {
     const v = videoRef.current;
     if (!v || sec === null) return;
     if (v.readyState < HTMLMediaElement.HAVE_METADATA) {
@@ -222,7 +261,114 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
     } else {
       v.currentTime = sec;
     }
-    void v.play().catch(() => undefined);
+    if (play) void v.play().catch(() => undefined);
+  }
+
+  /** 자체 막대·키보드 이동 — 체류 구간 안 위치(초)로. 구간 밖 값은 가장자리로 */
+  function seekStay(position: number) {
+    const r = recRef.current;
+    const target = stayTime(r, position);
+    setPos(stayPosition(r, target));
+    seek(target, false);
+  }
+
+  function nudge(delta: number) {
+    const v = videoRef.current;
+    if (v) seekStay(stayPosition(recRef.current, v.currentTime) + delta);
+  }
+
+  function togglePlay() {
+    const v = videoRef.current;
+    if (!v) return;
+    // 목록 끝에서 저절로 끝나면(ended) paused 는 false 로 남는다 — 그때도 다시 재생
+    if (v.paused || v.ended) void v.play().catch(() => undefined);
+    else v.pause();
+  }
+
+  function toggleMute() {
+    const v = videoRef.current;
+    if (v) v.muted = !v.muted;
+  }
+
+  function toggleFullscreen() {
+    const box = boxRef.current;
+    const v = videoRef.current;
+    if (!box || !v) return;
+    if (fsMode === 'element') {
+      if (document.fullscreenElement === box) void document.exitFullscreen().catch(() => undefined);
+      else void box.requestFullscreen().catch(() => undefined);
+    } else if (fsMode === 'video') {
+      // iPhone: 기본 플레이어로 — 그 화면의 막대는 목록 전체 길이지만 구간 제한(onSeeking·onTimeUpdate)은 그대로 걸린다
+      try {
+        (v as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
+      } catch {
+        // 메타데이터 전에는 들어갈 수 없다(InvalidStateError) — 무시
+      }
+    }
+  }
+
+  /** 막대를 끄는 동안 표시 — 손을 떼면(막대 밖에서 떼도) 푼다 */
+  function startScrub() {
+    scrubbing.current = true;
+    const end = () => {
+      scrubbing.current = false;
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
+  /**
+   * 자체 컨트롤 키보드 (끝난 체류만 — live 는 기본 controls 가 처리): Space·K 재생/일시정지, ←/→ 5 s, Home/End 처음/끝,
+   * M 음소거, F 전체 화면. 버튼 위의 Space·Enter 는 그 버튼의 기본 동작. 막대에서는 ↑/↓·PageUp/PageDown 도 이동.
+   */
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const r = recRef.current;
+    if (r.live || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const onButton = e.target instanceof HTMLButtonElement;
+    const onRange = e.target instanceof HTMLInputElement;
+    switch (e.key) {
+      case ' ':
+      case 'k':
+      case 'K':
+        if (onButton && e.key === ' ') return;
+        togglePlay();
+        break;
+      case 'ArrowLeft':
+        nudge(-SEEK_STEP_SEC);
+        break;
+      case 'ArrowRight':
+        nudge(SEEK_STEP_SEC);
+        break;
+      case 'ArrowDown':
+      case 'ArrowUp':
+        if (!onRange) return;
+        nudge(e.key === 'ArrowUp' ? SEEK_STEP_SEC : -SEEK_STEP_SEC);
+        break;
+      case 'PageDown':
+      case 'PageUp':
+        if (!onRange) return;
+        nudge(e.key === 'PageUp' ? 2 * SEEK_STEP_SEC : -2 * SEEK_STEP_SEC);
+        break;
+      case 'Home':
+        seekStay(0);
+        break;
+      case 'End':
+        seekStay(stayTotal(r) ?? 0);
+        break;
+      case 'm':
+      case 'M':
+        toggleMute();
+        break;
+      case 'f':
+      case 'F':
+        toggleFullscreen();
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
   }
 
   /** 라이브 끝 근처 (hls.js 는 liveSyncPosition, Safari 는 seekable 끝 − 3 s) */
@@ -236,9 +382,12 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
   function onTimeUpdate() {
     const v = videoRef.current;
     const r = recRef.current;
-    if (!v || v.paused || !reachedOut(r, v.currentTime)) return;
-    v.pause();
-    if (r.outSec !== null) v.currentTime = r.outSec;
+    if (!v) return;
+    if (!v.paused && reachedOut(r, v.currentTime)) {
+      v.pause();
+      if (r.outSec !== null) v.currentTime = r.outSec;
+    }
+    if (!r.live && !scrubbing.current) setPos(stayPosition(r, v.currentTime));
   }
 
   function onPlay() {
@@ -246,6 +395,16 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
     const v = videoRef.current;
     const r = recRef.current;
     if (v && reachedOut(r, v.currentTime)) v.currentTime = r.inSec;
+    setPlaying(true);
+  }
+
+  function onSeeking() {
+    // 끝난 체류는 구간 밖으로 탐색할 수 없다 — 자체 막대는 범위가 구간이지만 iPhone 전체 화면(기본 플레이어)·시스템 미디어
+    // 조작·ended 뒤 재생(맨 앞으로 감)은 목록 전체를 움직인다. 영상이 없을 때(다시 불러오는 중)는 건드리지 않는다
+    const v = videoRef.current;
+    if (!v || v.readyState < HTMLMediaElement.HAVE_METADATA) return;
+    const back = clampToStay(recRef.current, v.currentTime);
+    if (back !== null) v.currentTime = back;
   }
 
   if (status.kind !== 'playing') {
@@ -282,20 +441,116 @@ export function RecordingPlayer({ rec, leaving, onFallback, autoFocus = false }:
   }
 
   const leave = leaving ? leaveMomentSec(rec) : null;
+  /** 끝난 체류의 구간 길이 — null(진행 중)이면 기본 controls */
+  const total = stayTotal(rec);
+  const shownPos = total === null ? 0 : Math.min(pos, total);
   return (
     <div className="clip">
-      <video
-        ref={videoRef}
-        className="clip__video"
-        controls
-        playsInline
-        preload="metadata"
-        aria-label={rec.live ? '체류 실시간 영상' : '체류 전체 영상'}
-        onTimeUpdate={onTimeUpdate}
-        onPlay={onPlay}
-      >
-        이 브라우저는 영상 재생을 지원하지 않습니다.
-      </video>
+      {/* 진행 중·끝남이 같은 상자·같은 video 를 쓴다 — live → 끝남 전환에서 영상 요소가 다시 만들어지지 않게 */}
+      <div ref={boxRef} className={total === null ? 'rp' : 'rp rp--own'} onKeyDown={onKeyDown}>
+        <video
+          ref={videoRef}
+          className="clip__video"
+          controls={rec.live}
+          playsInline
+          preload="metadata"
+          aria-label={rec.live ? '체류 실시간 영상' : '체류 전체 영상'}
+          onTimeUpdate={onTimeUpdate}
+          onPlay={onPlay}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onSeeking={onSeeking}
+          onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
+          onWaiting={() => setWaiting(true)}
+          onPlaying={() => setWaiting(false)}
+          onCanPlay={() => setWaiting(false)}
+          onEmptied={() => {
+            setWaiting(false);
+            setPlaying(false);
+          }}
+          onClick={
+            total === null
+              ? undefined
+              : () => {
+                  // 기본 controls 가 없으므로 영상을 누르면 재생/일시정지. 이어서 키보드(Space·←/→)를 쓸 수 있게 포커스를 상자 안으로
+                  togglePlay();
+                  playButtonRef.current?.focus({ preventScroll: true });
+                }
+          }
+        >
+          이 브라우저는 영상 재생을 지원하지 않습니다.
+        </video>
+        {total !== null && waiting ? (
+          <span className="rp__wait" aria-hidden="true">
+            <span className="spinner__dot" />
+          </span>
+        ) : null}
+        {total !== null ? (
+          <div className="rp__controls" role="group" aria-label="영상 조작">
+            <button
+              ref={playButtonRef}
+              type="button"
+              className="rp__btn"
+              aria-label={playing ? '일시정지' : '재생'}
+              onClick={togglePlay}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7L8 5Z'} />
+              </svg>
+            </button>
+            <span className="rp__seek">
+              <svg className="rp__track" aria-hidden="true" focusable="false">
+                <rect className="rp__track-bg" width="100%" height="100%" rx="2" />
+                <rect className="rp__track-fill" width={`${((shownPos / (total || 1)) * 100).toFixed(2)}%`} height="100%" rx="2" />
+              </svg>
+              <input
+                type="range"
+                className="rp__range"
+                min={0}
+                max={total}
+                step="any"
+                value={shownPos}
+                aria-label="재생 위치"
+                aria-valuetext={stayValueText(shownPos, total)}
+                onChange={(e) => seekStay(Number(e.currentTarget.value))}
+                onPointerDown={startScrub}
+              />
+            </span>
+            <span className="rp__time" aria-hidden="true">
+              {formatClock(shownPos)} / {formatClock(total)}
+            </span>
+            <button type="button" className="rp__btn" aria-label="음소거" aria-pressed={muted} onClick={toggleMute}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d={
+                    muted
+                      ? 'M4 9v6h4l5 4V5L8 9H4ZM15.3 9.7l1.4-1.4 5 5-1.4 1.4-5-5ZM20.3 8.3l1.4 1.4-5 5-1.4-1.4 5-5Z'
+                      : 'M4 9v6h4l5 4V5L8 9H4ZM16 8.5v7a4 4 0 0 0 0-7Z'
+                  }
+                />
+              </svg>
+            </button>
+            {fsMode !== 'none' ? (
+              <button
+                type="button"
+                className="rp__btn"
+                aria-label={fullscreen ? '전체 화면 끝내기' : '전체 화면'}
+                onClick={toggleFullscreen}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d={
+                      fullscreen
+                        ? 'M8 5h2v5H5V8h3V5Zm6 0h2v3h3v2h-5V5ZM5 14h5v5H8v-3H5v-2Zm9 0h5v2h-3v3h-2v-5Z'
+                        : 'M5 5h5v2H7v3H5V5Zm9 0h5v5h-2V7h-3V5ZM5 14h2v3h3v2H5v-5Zm12 0h2v5h-5v-2h3v-3Z'
+                    }
+                  />
+                </svg>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
       <div className="clip__bar">
         <span className="muted">{recordingNote(rec, leaving)}</span>
         <span className="clip__actions">

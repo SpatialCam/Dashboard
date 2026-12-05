@@ -110,6 +110,81 @@ export function needsReload(prev: Recording, next: Recording): boolean {
   return prev.live && prev.inSec !== next.inSec;
 }
 
+/*
+ * 끝난 체류의 자체 컨트롤 (12-05 사용자 결정 "(나) 자체 탐색 막대").
+ * 재생 목록은 10 s 조각을 이은 것이라 체류(in–out)보다 길다(예: 목록 42 s, 체류 31 s). 기본 controls 는 목록 전체 길이를
+ * 보여 "41초인데 31초까지만 재생된다" 로 보였다 — 서버는 조각 단위로만 자를 수 있다. 그래서 끝난 체류는 막대·시간을
+ * 체류 구간 기준(0 = inSec, 끝 = outSec)으로 직접 그린다. 진행 중(live)과 이벤트 클립은 기본 controls 그대로.
+ */
+
+/** 체류 구간 길이(초). 진행 중이거나 끝을 모르면 null → 자체 컨트롤을 쓰지 않는다 */
+export function stayTotal(rec: Recording): number | null {
+  if (rec.live || rec.outSec === null) return null;
+  return Math.max(0, rec.outSec - rec.inSec);
+}
+
+/** 영상 시각 → 체류 구간 안 위치(0 … 길이). 구간 밖·모르는 값은 가장자리로 */
+export function stayPosition(rec: Recording, currentTime: number): number {
+  const total = stayTotal(rec);
+  if (total === null || !Number.isFinite(currentTime)) return 0;
+  return Math.min(total, Math.max(0, currentTime - rec.inSec));
+}
+
+/** 체류 구간 안 위치 → 영상 시각. 구간 밖으로는 가지 않는다 */
+export function stayTime(rec: Recording, position: number): number {
+  const total = stayTotal(rec) ?? 0;
+  const p = Number.isFinite(position) ? Math.min(total, Math.max(0, position)) : 0;
+  return rec.inSec + p;
+}
+
+/** 구간 밖이라고 보는 여유(초) — 탐색 직후 값이 조금 어긋나는 것으로 되돌리지 않게 */
+const STAY_EDGE_EPS = 0.3;
+
+/**
+ * 영상 위치가 체류 구간을 벗어났으면 되돌릴 시각, 안이면 null. 진행 중이면 언제나 null.
+ * 자체 막대는 구간 밖으로 갈 수 없지만, iPhone 전체 화면(기본 플레이어)·시스템 미디어 조작은 목록 전체를 탐색할 수 있다.
+ */
+export function clampToStay(rec: Recording, currentTime: number): number | null {
+  if (rec.live || rec.outSec === null || !Number.isFinite(currentTime)) return null;
+  if (currentTime < rec.inSec - STAY_EDGE_EPS) return rec.inSec;
+  if (currentTime > rec.outSec + STAY_EDGE_EPS) return rec.outSec;
+  return null;
+}
+
+/** ←/→ 한 번에 이동하는 초 */
+export const SEEK_STEP_SEC = 5;
+
+/** 시계 표기 "0:12" · "12:05" · "1:02:03" (막대 옆 경과/전체) */
+export function formatClock(sec: number): string {
+  const t = Number.isFinite(sec) ? Math.max(0, Math.floor(sec)) : 0;
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = String(t % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+/** 화면 낭독기가 읽는 막대 값 ("12초 / 31초") */
+export function stayValueText(position: number, total: number): string {
+  return `${formatLength(Math.floor(Math.max(0, position)))} / ${formatLength(total)}`;
+}
+
+export type FullscreenMode = 'element' | 'video' | 'none';
+
+/**
+ * 전체 화면 방식.
+ * - element: 플레이어 상자(영상 + 자체 컨트롤)를 전체 화면으로 — 막대가 그대로 체류 구간 기준(데스크톱·Android·iPadOS).
+ * - video: 요소 전체 화면이 없는 iPhone Safari — video.webkitEnterFullscreen(기본 플레이어). 그 화면의 막대는 목록 전체
+ *   길이를 보이지만 구간 제한(outSec 정지·clampToStay)은 유지된다. 폰이 주 사용 환경이라 전체 화면을 남긴다(12-05 사용자
+ *   결정 (가) — 버튼을 숨기려면 IPHONE_NATIVE_FULLSCREEN 을 false 로).
+ * - none: 둘 다 없음 → 버튼 숨김.
+ */
+export const IPHONE_NATIVE_FULLSCREEN = true;
+
+export function fullscreenMode(elementFullscreen: boolean, videoFullscreen: boolean): FullscreenMode {
+  if (elementFullscreen) return 'element';
+  return videoFullscreen && IPHONE_NATIVE_FULLSCREEN ? 'video' : 'none';
+}
+
 /** 영상 아래 안내 문구 */
 export function recordingNote(rec: Recording, leaving: boolean): string {
   if (rec.live) return '지금 머무는 중인 실시간 영상입니다. 처음부터 보려면 ‘처음부터 보기’를 누르세요.';

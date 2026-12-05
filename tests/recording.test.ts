@@ -5,7 +5,11 @@ import { describe, test } from 'node:test';
 import type { Recording } from '../src/api/types.ts';
 import {
   choosePlayer,
+  clampToStay,
+  formatClock,
   formatLength,
+  fullscreenMode,
+  IPHONE_NATIVE_FULLSCREEN,
   LIVE_SYNC_SEGMENTS,
   LEAVE_LEAD_SEC,
   leaveMomentSec,
@@ -14,6 +18,11 @@ import {
   recordingNote,
   recordingStart,
   resumeAfterReload,
+  SEEK_STEP_SEC,
+  stayPosition,
+  stayTime,
+  stayTotal,
+  stayValueText,
   validHlsPath,
   validRecording,
 } from '../src/lib/recording.ts';
@@ -173,6 +182,125 @@ describe('EventDetail — 녹화가 나중에 생겨도 보던 클립을 끊지 
     assert.ok(detail.includes('rec && !useClip ?'));
     assert.ok(detail.includes('{rec ? ('));
     assert.equal(detail.split('setUseClip(false)').length - 1, 1, '[체류 전체 영상으로] onClick 한 곳');
+  });
+});
+
+describe('끝난 체류 자체 컨트롤 — 체류 구간 기준 (12-05 사용자 결정)', () => {
+  // 실제 예: 재생 목록 42 s, 체류 3.568–34.301 = 약 31 s
+  const stay: Recording = { hls: HLS, live: false, inSec: 3.568, outSec: 34.301 };
+
+  test('구간 길이: 끝난 체류만, 진행 중이면 null(기본 controls)', () => {
+    assert.ok(Math.abs((stayTotal(stay) ?? 0) - 30.733) < 1e-9);
+    assert.equal(stayTotal(live), null);
+  });
+
+  test('영상 시각 → 막대 위치: 0 = inSec, 끝 = outSec, 구간 밖·모르는 값은 가장자리', () => {
+    assert.equal(stayPosition(stay, 3.568), 0);
+    assert.ok(Math.abs(stayPosition(stay, 15.568) - 12) < 1e-9);
+    assert.equal(stayPosition(stay, 0), 0);
+    assert.equal(stayPosition(stay, 41.9), stayTotal(stay));
+    assert.equal(stayPosition(stay, Number.NaN), 0);
+    assert.equal(stayPosition(live, 50), 0);
+  });
+
+  test('막대 위치 → 영상 시각: 구간 밖으로는 가지 않는다', () => {
+    assert.equal(stayTime(stay, 0), 3.568);
+    assert.ok(Math.abs(stayTime(stay, 12) - 15.568) < 1e-9);
+    assert.equal(stayTime(stay, -5), 3.568);
+    assert.equal(stayTime(stay, 999), 34.301);
+    assert.equal(stayTime(stay, Number.NaN), 3.568);
+    assert.equal(stayTime(stay, Number.POSITIVE_INFINITY), 3.568);
+  });
+
+  test('구간 밖 탐색은 가장자리로 되돌린다(iPhone 전체 화면 등), 안·진행 중이면 그대로', () => {
+    assert.equal(clampToStay(stay, 0), 3.568);
+    assert.equal(clampToStay(stay, 40), 34.301);
+    assert.equal(clampToStay(stay, 3.568), null);
+    assert.equal(clampToStay(stay, 3.4), null, '탐색 직후의 작은 어긋남은 되돌리지 않는다');
+    assert.equal(clampToStay(stay, 34.301), null);
+    assert.equal(clampToStay(stay, 20), null);
+    assert.equal(clampToStay(live, 0), null);
+    assert.equal(clampToStay(stay, Number.NaN), null);
+  });
+
+  test('되돌린 위치는 다시 되돌리지 않는다 (seeking 반복 없음)', () => {
+    for (const t of [0, 40, 1e6]) {
+      const back = clampToStay(stay, t);
+      assert.ok(back !== null);
+      assert.equal(clampToStay(stay, back), null);
+    }
+  });
+
+  test('시계 표기와 화면 낭독기 값', () => {
+    assert.equal(formatClock(0), '0:00');
+    assert.equal(formatClock(12.9), '0:12');
+    assert.equal(formatClock(30.733), '0:30');
+    assert.equal(formatClock(725), '12:05');
+    assert.equal(formatClock(3723), '1:02:03');
+    assert.equal(formatClock(Number.NaN), '0:00');
+    assert.equal(stayValueText(12.4, 30.733), '12초 / 31초');
+    assert.equal(stayValueText(0, 300), '0초 / 5분');
+    assert.equal(SEEK_STEP_SEC, 5);
+  });
+
+  test('전체 화면: 상자 전체 화면이 되면 그것, iPhone(요소 전체 화면 없음)은 기본 플레이어, 둘 다 없으면 버튼 없음', () => {
+    assert.equal(fullscreenMode(true, true), 'element');
+    assert.equal(fullscreenMode(true, false), 'element');
+    assert.equal(fullscreenMode(false, true), IPHONE_NATIVE_FULLSCREEN ? 'video' : 'none');
+    assert.equal(fullscreenMode(false, false), 'none');
+  });
+});
+
+describe('RecordingPlayer 소스 — 끝난 체류만 자체 컨트롤, live 와 같은 video', () => {
+  const player = readFileSync(new URL('../src/components/RecordingPlayer.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+
+  test('기본 controls 는 진행 중일 때만, video 요소는 한 곳(조건 분기 밖)', () => {
+    assert.ok(player.includes('controls={rec.live}'));
+    assert.equal(player.split('<video').length - 1, 1, 'live·끝남이 같은 video — 전환에서 다시 만들지 않는다');
+    assert.ok(!/\n\s+controls\n/.test(player), '무조건 켜는 controls 가 남아 있지 않다');
+  });
+
+  test('자체 컨트롤은 구간 길이가 있을 때만(끝난 체류) 그린다', () => {
+    assert.ok(player.includes('const total = stayTotal(rec);'));
+    assert.ok(player.includes('{total !== null ? (\n          <div className="rp__controls" role="group"'));
+  });
+
+  test('막대 = 기본 range(slider), 범위는 체류 구간, 화면 낭독기 값, CSP 상 style 속성 없이 SVG 로 채움', () => {
+    assert.ok(player.includes('type="range"'));
+    assert.ok(player.includes('max={total}'));
+    assert.ok(player.includes('aria-valuetext={stayValueText(shownPos, total)}'));
+    assert.ok(player.includes('aria-label="재생 위치"'));
+    assert.ok(player.includes('<rect className="rp__track-fill" width={'));
+    assert.ok(!/\sstyle=/.test(player));
+  });
+
+  test('막대·키보드 이동은 구간 안으로만, 재생 상태는 그대로', () => {
+    const seekStay = player.slice(player.indexOf('function seekStay'), player.indexOf('function nudge'));
+    assert.ok(seekStay.includes('stayTime(r, position)'));
+    assert.ok(seekStay.includes('seek(target, false)'));
+    assert.ok(player.includes('nudge(-SEEK_STEP_SEC)') && player.includes('nudge(SEEK_STEP_SEC)'));
+  });
+
+  test('구간 밖 탐색은 seeking 에서 되돌리고, 키보드는 live 에서 가로채지 않는다', () => {
+    assert.ok(player.includes('onSeeking={onSeeking}'));
+    assert.ok(player.includes('clampToStay(recRef.current, v.currentTime)'));
+    assert.ok(player.includes('if (r.live || e.defaultPrevented'));
+    assert.ok(player.includes("if (onButton && e.key === ' ') return;"), '버튼 위 Space 는 버튼의 기본 동작');
+  });
+
+  test('전체 화면은 상자째(자체 컨트롤 유지), iPhone 만 기본 플레이어', () => {
+    assert.ok(player.includes('box.requestFullscreen()'));
+    assert.ok(player.includes('webkitEnterFullscreen'));
+    assert.ok(player.includes("{fsMode !== 'none' ? ("));
+    assert.ok(css.includes('.rp:fullscreen .clip__video'));
+  });
+
+  test('좁은 화면(420 px 이하) 컨트롤 줄 규칙과 터치 드래그(touch-action)', () => {
+    const narrow = css.slice(css.indexOf('@media (max-width: 420px) {\n  .rp__controls'));
+    assert.ok(narrow.startsWith('@media (max-width: 420px)'));
+    assert.ok(narrow.slice(0, 300).includes('.rp__btn'));
+    assert.ok(/\.rp__range \{[^}]*touch-action: none;/.test(css));
   });
 });
 

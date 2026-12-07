@@ -20,7 +20,11 @@ import {
   queryProblem,
   textLength,
 } from '../lib/searchFormat';
+import { deletedEventIds, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
+import { focusEventCard } from '../lib/focusCard';
+import { useStreamSignal } from '../realtime/StreamContext';
 import { NoCameras, PageHead, type ScreenProps } from './common';
+import { EventDeleteDialog } from './EventDeleteDialog';
 import { TagEditDialog } from './TagEditDialog';
 
 /** 마지막 검색의 결과. query 는 실제로 보낸 검색어(입력란은 그 뒤 바뀌었을 수 있다). */
@@ -72,6 +76,8 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
   const [expired, setExpired] = useState(false);
   /** 설명을 고치는 중인 결과 항목 */
   const [editing, setEditing] = useState<FeedEvent | null>(null);
+  /** 삭제 확인 중인 결과 항목 */
+  const [deleting, setDeleting] = useState<FeedEvent | null>(null);
   const toast = useToast();
   const controller = useRef<AbortController | null>(null);
   const seq = useRef(0);
@@ -155,6 +161,30 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
     toast.push(message, 'error');
   }
 
+  /**
+   * 내 삭제의 204·404: 그 항목을 결과에서 뺀다 — 자동으로 다시 검색하지 않는다(결과 수가 줄어든 채로 둔다).
+   * 함께 지워진 카드와 다른 탭·기기의 삭제는 Shell 이 event.deleted 로 결과 메모리에서 뺀다(이 화면이 안 열려 있어도).
+   */
+  function onDeleteDone(eventId: string, message: string, tone: 'success' | 'error') {
+    setDeleting(null);
+    updateResultItems((items) => removeEvents(items, [eventId]));
+    toast.push(message, tone);
+  }
+
+  // SSE event.deleted: 결과에서 빼는 것은 Shell 몫. 여기서는 보고 있던 대화상자(카드와 함께 사라짐)·설명 고치기를 정리한다.
+  // 확인 창(deleting)은 그대로 둔다 — 내 요청의 신호가 응답보다 먼저 올 수 있다.
+  useStreamSignal((signal) => {
+    if (signal.name !== 'event.deleted') return;
+    const ids = deletedEventIds(signal.data);
+    const watching = (openId !== null && ids.includes(openId)) || (editing !== null && ids.includes(editing.eventId));
+    if (openId !== null && ids.includes(openId)) {
+      setOpenId(null);
+      focusEventCard(openId);
+    }
+    if (editing !== null && ids.includes(editing.eventId)) setEditing(null);
+    if (watching) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
+  });
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     void run(memory.draft);
@@ -216,6 +246,7 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
                   // 검색 결과는 클립 도착 신호로 다시 받지 않는다 → 기다리지 않게 할 일을 알려 준다
                   clipPendingNote="영상이 아직 도착하지 않았습니다. 잠시 후 다시 검색해 보세요."
                   onEditDescription={() => setEditing(e)}
+                  onDelete={() => setDeleting(e)}
                 />
               ))}
             </ul>
@@ -271,6 +302,7 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
       {editing ? (
         <TagEditDialog event={editing} onClose={() => setEditing(null)} onDone={onTagDone} onStale={onTagStale} />
       ) : null}
+      {deleting ? <EventDeleteDialog event={deleting} onClose={() => setDeleting(null)} onDone={onDeleteDone} /> : null}
     </div>
   );
 }

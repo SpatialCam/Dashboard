@@ -5,6 +5,7 @@ import { AccountMenu } from '../components/AccountMenu';
 import { useToast } from '../components/Toasts';
 import { ErrorState, Spinner } from '../components/ui';
 import { isStatus, errorMessage } from '../lib/errors';
+import { deletedEventIds, removeEvents } from '../lib/eventDelete';
 import { ACCOUNT_PASSWORD_ROUTE, isAccountRoute, parseProfileRoute } from '../lib/routes';
 import { useSingleFlight } from '../lib/useSingleFlight';
 import { StreamClient, type StreamStatus } from '../realtime/stream';
@@ -218,7 +219,8 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [reloadUnread]);
 
-  useStreamRefresh(['event.created'], () => void reloadUnread(), { intervalMs: 60_000 });
+  // 안 읽은 이벤트가 지워지면 수가 줄어든다 → event.deleted 에도 다시 받는다
+  useStreamRefresh(['event.created', 'event.deleted'], () => void reloadUnread(), { intervalMs: 60_000 });
 
   // ---- 새 사람 토스트: 엣지는 한 장면의 여러 사람을 연달아 보낸다 → 첫 신호부터 잠깐 모아 한 번만 띄운다 ----
   // 넘어짐은 안전 알림이라 묶지 않고 즉시 따로 띄운다.
@@ -259,6 +261,15 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
     } else if (signal.name === 'event.created' && signal.data.type === 'FALL') {
       const where = camera ? ` (카메라 ${camera})` : '';
       toast.push(`넘어짐이 감지되었습니다${where}. 이벤트 화면에서 확인하세요.`, 'alert');
+    } else if (signal.name === 'event.deleted') {
+      // 검색 결과는 신호로 다시 받지 않지만, 지워진 이벤트는 결과 메모리에서 뺀다 — 검색 탭이 안 열려 있어도(메모리는 여기에 있다).
+      // 다시 검색하지는 않는다. 끊긴 동안 놓친 삭제는 다음 검색에서 빠진다(그 카드의 삭제·설명 고치기는 204·404 로 정리된다).
+      const ids = deletedEventIds(signal.data);
+      setSearchMemory((prev) => {
+        const outcome = prev.outcome;
+        if (outcome?.kind !== 'result' || ids.length === 0) return prev;
+        return { ...prev, outcome: { ...outcome, result: { ...outcome.result, items: removeEvents(outcome.result.items, ids) } } };
+      });
     }
   });
 

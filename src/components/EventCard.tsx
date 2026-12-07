@@ -12,6 +12,7 @@ import {
   leavingDwell,
   subjectLabel,
 } from '../lib/eventKinds';
+import { isDeletable } from '../lib/eventDelete';
 import { Dialog } from './Dialog';
 import { SignedImage } from './SignedImage';
 import { ApiError } from '../api/client';
@@ -89,6 +90,8 @@ interface EventCardProps {
   clipPendingNote?: string;
   /** 대화상자의 "설명 고치기" (고칠 수 있는 종류 — isTaggable — 에만 보인다). 없으면 버튼을 숨긴다. */
   onEditDescription?: () => void;
+  /** 대화상자의 "삭제" (지울 수 있는 종류 — isDeletable — 에만 보인다). 없으면 버튼을 숨긴다. 확인 창은 화면이 연다. */
+  onDelete?: () => void;
 }
 
 const CLIP_PENDING_LIVE = '영상이 아직 도착하지 않았습니다. 도착하면 여기에 자동으로 나타납니다.';
@@ -101,6 +104,7 @@ export function EventCard({
   onExpired,
   clipPendingNote = CLIP_PENDING_LIVE,
   onEditDescription,
+  onDelete,
 }: EventCardProps) {
   const info = typeInfo(e);
   const subject = subjectLabel(e);
@@ -186,6 +190,15 @@ export function EventCard({
                 }
               : undefined
           }
+          onDelete={
+            onDelete && isDeletable(e.type)
+              ? () => {
+                  // 설명 고치기와 같은 규칙: 이 대화상자를 닫고(재생도 멈춤) 확인 창을 연다 — 겹쳐 열지 않는다
+                  onToggle();
+                  onDelete();
+                }
+              : undefined
+          }
         />
       ) : null}
     </li>
@@ -203,12 +216,14 @@ function EventDialog({
   onExpired,
   clipPendingNote,
   onEditDescription,
+  onDelete,
 }: {
   event: FeedEvent;
   onClose: () => void;
   onExpired: () => void;
   clipPendingNote: string;
   onEditDescription?: () => void;
+  onDelete?: () => void;
 }) {
   const [step, setStep] = useState<'main' | 'via'>('main');
   const [via, setVia] = useState<ViaState>({ status: 'loading' });
@@ -324,6 +339,12 @@ function EventDialog({
         <EventDetail event={e} onExpired={onExpired} clipPendingNote={clipPendingNote} />
       </div>
       <div className="dialog__actions">
+        {/* 삭제는 맨 왼쪽에 떨어뜨려 둔다 — [닫기] 옆에서 잘못 누르지 않게. 눌러도 확인 창을 거친다 */}
+        {onDelete ? (
+          <button type="button" className="btn btn--danger-ghost dialog__action-start" onClick={onDelete}>
+            삭제
+          </button>
+        ) : null}
         {onEditDescription ? (
           <button type="button" className="btn btn--secondary" onClick={onEditDescription}>
             설명 고치기

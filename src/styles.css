@@ -1194,6 +1194,11 @@ input {
   margin-top: 4px;
 }
 
+/* 버튼 줄의 왼쪽 끝으로 떼어 놓는 버튼 (이벤트 삭제) */
+.dialog__action-start {
+  margin-right: auto;
+}
+
 .choice-list {
   display: flex;
   flex-direction: column;

@@ -9,7 +9,10 @@ import { errorMessage, isStatus } from '../lib/errors';
 import { hideFolded, mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
-import { useStreamRefresh } from '../realtime/StreamContext';
+import { deletedEventIds, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
+import { focusEventCard } from '../lib/focusCard';
+import { useStreamRefresh, useStreamSignal } from '../realtime/StreamContext';
+import { EventDeleteDialog } from './EventDeleteDialog';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
 import { ProfilePhotos } from './ProfilePhotos';
 import { TagEditDialog } from './TagEditDialog';
@@ -61,6 +64,8 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
   const [openId, setOpenId] = useState<string | null>(null);
   /** 설명을 고치는 중인 이벤트 (열 때의 값) */
   const [editing, setEditing] = useState<FeedEvent | null>(null);
+  /** 삭제 확인 중인 이벤트 (열 때의 값) */
+  const [deleting, setDeleting] = useState<FeedEvent | null>(null);
   const itemsRef = useRef<FeedEvent[]>([]);
   const hasMoreRef = useRef(false);
   const seq = useRef(0);
@@ -153,6 +158,33 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
     void refresh();
   }
 
+  /** 지워진 카드를 바로 빼고, 먼저 시작된 재조회는 버린 뒤 다시 받는다 — 피드(EventsScreen dropEvents)와 같은 규칙. */
+  function dropEvents(eventIds: readonly string[]) {
+    seq.current++;
+    setList((prev) => (prev.status === 'ready' ? { ...prev, items: hideFolded(removeEvents(prev.items, eventIds)) } : prev));
+    refreshSoon();
+  }
+
+  function onDeleteDone(eventId: string, message: string, tone: 'success' | 'error') {
+    setDeleting(null);
+    dropEvents([eventId]);
+    toast.push(message, tone);
+  }
+
+  // SSE event.deleted — 피드와 같다: 보고 있던 대화상자·설명 고치기는 닫고, 확인 창은 그대로 둔다
+  useStreamSignal((signal) => {
+    if (signal.name !== 'event.deleted') return;
+    const ids = deletedEventIds(signal.data);
+    const watching = (openId !== null && ids.includes(openId)) || (editing !== null && ids.includes(editing.eventId));
+    if (openId !== null && ids.includes(openId)) {
+      setOpenId(null);
+      focusEventCard(openId);
+    }
+    if (editing !== null && ids.includes(editing.eventId)) setEditing(null);
+    if (watching) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
+    dropEvents(ids);
+  });
+
   const profile =
     profiles.state.status === 'ready' ? (profiles.state.data.find((p) => p.profileId === profileId) ?? null) : undefined;
   // 목록에 없음(삭제·남의 것) 또는 이벤트 조회 404 → 같은 안내
@@ -202,6 +234,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
               onToggle={() => setOpenId((cur) => (cur === e.eventId ? null : e.eventId))}
               onExpired={refreshSoon}
               onEditDescription={() => setEditing(e)}
+              onDelete={() => setDeleting(e)}
             />
           ))}
         </ul>
@@ -257,6 +290,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
       {editing ? (
         <TagEditDialog event={editing} onClose={() => setEditing(null)} onDone={onTagDone} onStale={onTagStale} />
       ) : null}
+      {deleting ? <EventDeleteDialog event={deleting} onClose={() => setDeleting(null)} onDone={onDeleteDone} /> : null}
     </div>
   );
 }

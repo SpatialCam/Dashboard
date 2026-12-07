@@ -196,4 +196,12 @@ export const eventApi = {
    */
   setTag: (eventId: string, text: string) =>
     request<FeedEvent>(`/api/events/${encodeURIComponent(eventId)}/tag`, { method: 'PATCH', body: { text } }),
+
+  /**
+   * 이벤트 삭제 (되돌릴 수 없음). 본문 없음, CSRF 헤더는 send() 가 붙인다. 204 = 지움(이미 지운 이벤트도 204),
+   * 404 = 남의 것·없음(구분 없음), 400 = id 128자 초과, 409 = 아직 지울 수 없는 종류(UNKNOWN_DETECTED — 화면은 버튼을
+   * 내지 않는다, lib/eventDelete.ts isDeletable). 체류 카드는 같은 체류의 시작·종료와 접힌 도착이 같이 지워진다 —
+   * 지워진 id 전부는 SSE event.deleted 의 eventIds 로 온다(요청한 탭 포함).
+   */
+  remove: (eventId: string) => request<void>(`/api/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' }),
 };

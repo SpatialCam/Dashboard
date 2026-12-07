@@ -17,6 +17,8 @@ export const SIGNAL_NAMES = [
   'profile.changed',
   'event.created',
   'event.updated',
+  // { cameraId, eventIds: [...] } — 지워진 카드를 빼고 재조회 (lib/eventDelete.ts deletedEventIds)
+  'event.deleted',
 ] as const;
 
 export type SignalName = (typeof SIGNAL_NAMES)[number];

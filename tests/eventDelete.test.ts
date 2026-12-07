@@ -68,14 +68,26 @@ describe('isDeletable — 종류 조건 한 곳', () => {
 describe('감지 카드 확인 창 문구', () => {
   const detected = { type: 'UNKNOWN_DETECTED', arrivedVia: null };
 
-  test('이름 없는 감지 → 후보에서 사라지고 한동안 다시 안 나온다', () => {
+  test('이름 없는 감지 → 후보에서 사라지고, 다시 처음 보는 사람으로 인식된다 (서버 ① — "한동안 안 나옴" 이 아니다)', () => {
     assert.equal(detectionNote({ ...detected, personName: null }), DETECTION_CANDIDATE_NOTE);
-    assert.ok(DETECTION_CANDIDATE_NOTE.includes('후보') && DETECTION_CANDIDATE_NOTE.includes('한동안'));
+    assert.equal(detectionNote({ ...detected, personName: '' }), DETECTION_CANDIDATE_NOTE);
+    assert.ok(DETECTION_CANDIDATE_NOTE.includes('후보'));
+    assert.ok(DETECTION_CANDIDATE_NOTE.includes('다시 처음 보는 사람으로 인식합니다'));
+    assert.ok(!DETECTION_CANDIDATE_NOTE.includes('한동안'), '옛 문구(후보에 한동안 다시 안 나옴)는 이제 사실과 반대');
   });
 
-  test('이미 사람에 합쳐진 감지(이름이 풀림) → 인식 정보는 사람을 지워야 지워진다', () => {
+  test('이미 사람에 합쳐진 감지(이름이 풀림) → 남은 사진으로 다시 만들고, 마지막 감지면 사람을 지워야 지워진다 (서버 ②)', () => {
     assert.equal(detectionNote({ ...detected, personName: '엄마' }), DETECTION_MERGED_NOTE);
-    assert.ok(DETECTION_MERGED_NOTE.includes('사람을 지워야'));
+    // 마지막 감지인지 화면은 모른다 → 두 경우를 한 문장에
+    assert.ok(DETECTION_MERGED_NOTE.includes('남은 사진으로 다시'));
+    assert.ok(DETECTION_MERGED_NOTE.includes('마지막 감지였다면'));
+    assert.ok(DETECTION_MERGED_NOTE.includes('이 사람을 알아보는 데 쓰인 정보는 사람을 지워야 지워집니다.'));
+  });
+
+  test('본문: 합쳐진 감지도 얼굴 사진이 지워진다고 말하고 그 문구 하나만 붙인다', () => {
+    const text = deleteConfirmText({ ...detected, personName: '엄마' });
+    assert.ok(text.what.includes('얼굴 사진'));
+    assert.deepEqual(text.notes, [DETECTION_MERGED_NOTE]);
   });
 
   test('다른 종류에는 붙지 않는다', () => {

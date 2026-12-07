@@ -232,7 +232,7 @@ function Search({ memory, onMemory, onDisabled, onDeleted }: Omit<Props, keyof S
           </p>
         ) : null}
         {result.noMatch || result.items.length === 0 ? (
-          <EmptyState title="관련 영상을 찾을 수 없습니다">검색어를 바꾸거나 날짜·시간대를 넓혀 보세요.</EmptyState>
+          <EmptyState title="관련 영상을 찾을 수 없습니다">검색어를 바꾸거나 날짜·시간대나 조건(종류·위치)을 넓혀 보세요.</EmptyState>
         ) : (
           <>
             {expired ? (
@@ -269,7 +269,7 @@ function Search({ memory, onMemory, onDisabled, onDeleted }: Omit<Props, keyof S
 
   return (
     <div className="page">
-      <PageHead title="검색" sub="찾고 싶은 장면을 말하듯이 적어 보세요. 날짜·시간대도 알아듣습니다." />
+      <PageHead title="검색" sub="찾고 싶은 장면을 말하듯이 적어 보세요. 날짜·시간대, 종류(넘어짐·머무름 등), 대상, 가구 위치도 알아듣습니다." />
       <form className="search__form" role="search" onSubmit={onSubmit} noValidate>
         <label className="visually-hidden" htmlFor={inputId}>
           검색어

@@ -5,7 +5,7 @@ import { EventCard } from '../components/EventCard';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
-import { hideFolded, mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
+import { foldedCardFor, hideFolded, mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
 import { deletedEventIds, dialogsAfterDelete, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
 import { focusEventCard } from '../lib/focusCard';
 import { createListGuard } from '../lib/listGuard';
@@ -69,6 +69,13 @@ function Feed({ onSeen }: { onSeen: () => void }) {
       for (const e of feed.items) if (e.unread) highlighted.current.add(e.eventId);
     }
   }, [feed]);
+
+  // 열어 둔 체류 시작이 떠난 뒤 재조회로 자리 떠남 카드에 접혔으면 대화상자를 그 카드로 옮긴다 (서버 1529794, lib/eventKinds.ts foldedCardFor)
+  useEffect(() => {
+    if (feed.status !== 'ready') return;
+    const target = foldedCardFor(feed.items, openId);
+    if (target) setOpenId(target);
+  }, [feed, openId]);
 
   /** 첫 페이지(이미 더 본 만큼까지)를 다시 받는다. 그보다 옛 항목은 그대로 이어 붙인다. */
   const refresh = useCallback(async () => {

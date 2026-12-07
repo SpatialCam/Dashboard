@@ -177,11 +177,19 @@ export interface FeedEvent {
   arrivedVia?: { eventId: string; occurredAt: string } | null;
   /**
    * 이 이벤트(접힌 TRANSIT SETTLED)가 접혀 들어간 체류 시작의 eventId — 단건(GET /api/events/{id})·검색에서만 값이 있다.
+   * 체류 카드 합치기(서버 1529794)부터는 접힌 LOITERING STARTED 에도 온다(값 = 자리 떠남 ENDED id, 같은 규칙).
    * 목록 행(피드·사람별)에서는 새 서버가 항상 null 로 보낸다(서버 850d1cc). 화면은 이 값으로 숨기지 않는다 — 사람별 목록의
    * "혼합 쌍"(SETTLED 는 이 사람, 체류 시작은 다른 사람·미상)은 이 사람 목록에 이동 카드로 남아야 한다(검토 M1).
    * 숨김은 같은 목록 안 부모 카드의 arrivedVia 로만(lib/eventKinds.ts hideFolded).
    */
   foldedInto?: string | null;
+  /**
+   * 체류 카드 합치기 (서버 1529794, 12-07 사용자 결정): 체류 끝(LOITERING ENDED)에만 — 서버가 접은 같은 체류(같은 카메라·
+   * episode_id)의 시작(STARTED) id 와 머물기 시작한 시각. 떠난 뒤 목록에는 이 ENDED 만 나온다. 없으면 null, 옛 서버·
+   * FEED_FOLD_STAYS=false 는 필드 없음/null(두 장 그대로). 접힌 STARTED 의 단건·검색 응답은 foldedInto 에 이 ENDED id.
+   * 화면: lib/eventKinds.ts stayStartOf·hideFolded, 대화상자 [시작 장면 보기](arrivedVia 와 같은 방식).
+   */
+  stayStart?: { eventId: string; occurredAt: string } | null;
   /**
    * 체류 전체 녹화 (서버 078c800, 12-04 사용자 결정 — 체류 STARTED·ENDED 둘 다 같은 체류 영상). null·없음 = 지금처럼 clip.
    * 화면은 lib/recording.ts validRecording 을 거쳐서만 쓴다.

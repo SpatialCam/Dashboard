@@ -1,4 +1,5 @@
 import type { FeedEvent, PageCursor } from '../api/types';
+import { formatShortDateTime } from './format';
 import { recordingPoster, validRecording } from './recording';
 
 /*
@@ -27,6 +28,46 @@ export function formatDwell(sec: number | null | undefined): string | null {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+/**
+ * 체류 카드 합치기 (서버 1529794, 12-07 사용자 결정): 이 자리 떠남 카드에 접힌 같은 체류의 시작(STARTED). 떠남이 아니거나
+ * 값이 없거나(옛 서버·FEED_FOLD_STAYS=false·접히지 않은 체류) eventId 가 비었으면 null — 화면은 지금처럼(두 장).
+ */
+export function stayStartOf(
+  e: Pick<FeedEvent, 'type' | 'phase' | 'stayStart'>,
+): { eventId: string; occurredAt: string } | null {
+  if (!isLeaving(e)) return null;
+  const s = e.stayStart;
+  if (!s || typeof s.eventId !== 'string' || s.eventId.trim() === '') return null;
+  return { eventId: s.eventId, occurredAt: typeof s.occurredAt === 'string' ? s.occurredAt : '' };
+}
+
+/**
+ * 체류(LOITERING) 카드의 종류 문구: 시작이 접힌 떠남 → "오래 머물다 자리 떠남", 떠남 → "자리 떠남", 그 밖(시작·옛 서버) →
+ * "오래 머무름". 다른 종류는 null(EventCard 가 정한다).
+ */
+export function loiteringLabel(e: Pick<FeedEvent, 'type' | 'phase' | 'stayStart'>): string | null {
+  if (e.type !== 'LOITERING') return null;
+  if (!isLeaving(e)) return '오래 머무름';
+  return stayStartOf(e) ? '오래 머물다 자리 떠남' : '자리 떠남';
+}
+
+/**
+ * 접힌 떠남 카드·대화상자의 "머물기 시작 15:21". 떠난 날과 시작한 날이 다르면(자정을 넘긴 체류) 날짜까지("머물기 시작 12월 7일
+ * 오후 11:50"). 시각을 읽을 수 없거나 접히지 않았으면 null.
+ */
+export function stayStartLabel(e: Pick<FeedEvent, 'type' | 'phase' | 'stayStart' | 'occurredAt'>): string | null {
+  const s = stayStartOf(e);
+  if (!s) return null;
+  const start = new Date(s.occurredAt);
+  if (!s.occurredAt || Number.isNaN(start.getTime())) return null;
+  const end = new Date(e.occurredAt);
+  const sameDay = !Number.isNaN(end.getTime()) && start.toDateString() === end.toDateString();
+  const when = sameDay
+    ? `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`
+    : formatShortDateTime(s.occurredAt, end);
+  return `머물기 시작 ${when}`;
 }
 
 /** 자리 떠남 카드·대화상자에 보일 머문 시간 ("12분 머묾"). 떠남이 아니거나 값이 없으면 null. */
@@ -187,11 +228,28 @@ export function replaceEvent<T extends FeedEvent>(items: readonly T[], updated: 
  * 서버는 이 사람 목록에 SETTLED 를 남기는데 옛 서버는 foldedInto 를 실어 보냈다 — 그걸로 빼면 이 사람의 이동 카드가
  * 사라지고, 한 페이지가 전부 그런 항목이면 "더 보기" 가 같은 페이지를 반복할 수 있다. 새 서버는 목록 행의 foldedInto 를
  * 항상 null 로 보낸다. 검색 결과에는 쓰지 않는다(SETTLED 만 맞은 결과도 보여 준다).
+ *
+ * 체류 카드 합치기(서버 1529794, 12-07): 같은 규칙으로 **다른 카드(자리 떠남)의 stayStart 가 가리키는 체류 시작**도 숨긴다 —
+ * 떠나기 전에 받아 둔 STARTED 가, 떠난 뒤 재조회·더 보기로 ENDED 와 한 목록에 남지 않게. stayStart 가 없으면(옛 서버) 그대로.
  */
 export function hideFolded<T extends FeedEvent>(items: readonly T[]): T[] {
   const folded = new Set<string>();
-  for (const e of items) if (e.arrivedVia?.eventId) folded.add(e.arrivedVia.eventId);
+  for (const e of items) {
+    if (e.arrivedVia?.eventId) folded.add(e.arrivedVia.eventId);
+    const start = stayStartOf(e);
+    if (start && start.eventId !== e.eventId) folded.add(start.eventId);
+  }
   return folded.size === 0 ? [...items] : items.filter((e) => !folded.has(e.eventId));
+}
+
+/**
+ * 열어 둔 카드(id)가 목록에서 빠지고 자리 떠남 카드에 접혔으면(그 카드의 stayStart 가 id) 그 떠남 카드의 id — 화면은 대화상자를
+ * 그 카드로 옮긴다(머무는 중에 열어 둔 체류 시작이, 떠난 뒤 재조회로 접힌 경우). id 가 아직 목록에 있거나 접힌 곳이 없으면 null.
+ * SSE folds 대신 재조회 결과로 판단한다 — 화면은 신호 페이로드로 목록을 고치지 않는다.
+ */
+export function foldedCardFor(items: readonly FeedEvent[], id: string | null): string | null {
+  if (!id || items.some((e) => e.eventId === id)) return null;
+  return items.find((e) => stayStartOf(e)?.eventId === id)?.eventId ?? null;
 }
 
 /** 발생 시각(ms). 읽을 수 없으면 0 — 정렬에서 맨 뒤로 간다. */

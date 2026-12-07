@@ -10,6 +10,9 @@ import {
   isPhotoOnly,
   isTaggable,
   leavingDwell,
+  loiteringLabel,
+  stayStartLabel,
+  stayStartOf,
   subjectLabel,
 } from '../lib/eventKinds';
 import { isDeletable } from '../lib/eventDelete';
@@ -64,10 +67,9 @@ function typeInfo(e: FeedEvent): TypeInfo {
     case 'UNKNOWN_DETECTED':
       return { label: '처음 보는 사람', tone: 'person', icon: ICON_PERSON };
     case 'LOITERING':
-      // 체류 끝은 "자리 떠남" (서버 phase, 12-04). 옛 서버(phase 없음)는 시작·끝 모두 "오래 머무름"
-      return isLeaving(e)
-        ? { label: '자리 떠남', tone: 'normal', icon: ICON_LEAVE }
-        : { label: '오래 머무름', tone: 'normal', icon: ICON_CLOCK };
+      // 체류 끝은 "자리 떠남" (서버 phase, 12-04), 시작이 접혔으면 "오래 머물다 자리 떠남" (서버 1529794, 12-07).
+      // 옛 서버(phase 없음)는 시작·끝 모두 "오래 머무름" — 문구는 lib/eventKinds.ts loiteringLabel
+      return { label: loiteringLabel(e) ?? '오래 머무름', tone: 'normal', icon: isLeaving(e) ? ICON_LEAVE : ICON_CLOCK };
     case 'TRANSIT':
       return { label: '이동', tone: 'normal', icon: ICON_MOVE };
     default:
@@ -114,6 +116,8 @@ export function EventCard({
   const companions = companionsLine(e);
   /** 자리 떠남이면 "12분 머묾" (서버 dwellSec 이 있을 때만) */
   const dwell = leavingDwell(e);
+  /** 시작이 접힌 자리 떠남이면 "머물기 시작 15:21" (서버 stayStart, 12-07) */
+  const started = stayStartLabel(e);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   // 닫은 뒤 카드로 포커스를 돌려준다 (대화상자가 언마운트된 다음 틱 — 열려 있는 동안 바깥은 inert)
@@ -147,10 +151,11 @@ export function EventCard({
               <span className="evc__kind">사진</span>
             ) : null}
           </span>
-          {dwell || e.arrivedVia ? (
+          {dwell || started || e.arrivedVia ? (
             <span className="evc__chips">
               {/* 같은 도착의 "이동해 멈춤" 이 이 카드에 접혔다 (서버 6bbeca4) — 장면은 대화상자에서 연다 */}
               {e.arrivedVia ? <span className="evc__chip">이동 후</span> : null}
+              {started ? <span className="evc__chip">{started}</span> : null}
               {dwell ? <span className="evc__chip">{dwell}</span> : null}
             </span>
           ) : null}
@@ -205,10 +210,14 @@ export function EventCard({
   );
 }
 
+/** 대화상자 안에서 여는 접힌 장면: 도착 전 이동(arrivedVia) · 체류 시작(stayStart, 자리 떠남 카드) */
+type SideStep = 'via' | 'start';
+
 /**
- * 카드 대화상자. 체류 시작에 "이동해 멈춤" 이 접혀 있으면(arrivedVia) [도착 전 이동 장면 보기] 로 같은 대화상자 안에서
+ * 카드 대화상자. 체류 카드에 "이동해 멈춤" 이 접혀 있으면(arrivedVia) [도착 전 이동 장면 보기] 로 같은 대화상자 안에서
  * 그 장면(GET /api/events/{id})을 보여 주고 [돌아가기] 로 돌아온다 — 대화상자를 겹쳐 열지 않는다(검토 A1 과 같은 규칙).
- * 이동 장면에는 "설명 고치기" 를 두지 않는다(카드의 설명 고치기는 이 카드 이벤트에 묶여 있다).
+ * 자리 떠남 카드에 체류 시작이 접혀 있으면(stayStart, 서버 1529794) [시작 장면 보기] 도 같은 방식으로 연다.
+ * 접힌 장면에는 "설명 고치기" 를 두지 않는다(카드의 설명 고치기는 이 카드 이벤트에 묶여 있다).
  */
 function EventDialog({
   event: e,
@@ -225,35 +234,41 @@ function EventDialog({
   onEditDescription?: () => void;
   onDelete?: () => void;
 }) {
-  const [step, setStep] = useState<'main' | 'via'>('main');
+  const [step, setStep] = useState<'main' | SideStep>('main');
   const [via, setVia] = useState<ViaState>({ status: 'loading' });
   /** 다시 받기(오류 재시도·서명 링크 만료) 신호 */
   const [viaTry, setViaTry] = useState(0);
-  const [refocus, setRefocus] = useState<'via' | 'back' | null>(null);
+  const [refocus, setRefocus] = useState<SideStep | 'back' | null>(null);
   const viaButtonRef = useRef<HTMLButtonElement>(null);
+  const startButtonRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const viaId = e.arrivedVia?.eventId ?? null;
-  // 가리키는 이동 장면이 다른 이벤트로 바뀌면 재시도 횟수·상태를 처음으로 — 옛 장면이 잠깐 남지 않게 (재검토 nit)
-  const [viaFor, setViaFor] = useState(viaId);
-  if (viaFor !== viaId) {
-    setViaFor(viaId);
+  const stayStart = stayStartOf(e);
+  const startId = stayStart?.eventId ?? null;
+  /** 지금 보여 주는 접힌 장면의 id (본 장면이면 null) */
+  const sideId = step === 'via' ? viaId : step === 'start' ? startId : null;
+  // 가리키는 장면이 다른 이벤트로 바뀌거나 다른 접힌 장면으로 가면 재시도 횟수·상태를 처음으로 — 옛 장면이 잠깐 남지 않게 (재검토 nit)
+  const sideKey = `${step}|${sideId ?? ''}`;
+  const [viaFor, setViaFor] = useState(sideKey);
+  if (viaFor !== sideKey) {
+    setViaFor(sideKey);
     setViaTry(0);
     setVia({ status: 'loading' });
   }
 
   useEffect(() => {
-    if (step !== 'via') return;
-    // 목록 재조회로 이 카드의 arrivedVia 가 없어졌으면(접기가 풀림 등) "불러오는 중…" 에 멈추지 않게 본 장면으로 (검토 S3)
-    if (!viaId) {
+    if (step === 'main') return;
+    // 목록 재조회로 이 카드의 arrivedVia·stayStart 가 없어졌으면(접기가 풀림 등) "불러오는 중…" 에 멈추지 않게 본 장면으로 (검토 S3)
+    if (!sideId) {
       setStep('main');
-      setRefocus('via');
+      setRefocus(step);
       return;
     }
     const ctrl = new AbortController();
     setVia((prev) => viaStart(prev, viaTry > 0));
     eventApi
-      .get(viaId, ctrl.signal)
+      .get(sideId, ctrl.signal)
       .then((event) => setVia({ status: 'ready', event }))
       .catch((err: unknown) => {
         if (ctrl.signal.aborted) return;
@@ -261,21 +276,31 @@ function EventDialog({
         if (next) setVia(next);
       });
     return () => ctrl.abort();
-  }, [step, viaId, viaTry]);
+  }, [step, sideId, viaTry]);
 
   useEffect(() => {
-    // 돌아오면 [도착 전 이동 장면 보기] 로, 그 버튼이 없어졌으면(재조회로 arrivedVia 사라짐) [닫기] 로 — body 로 떨어지지 않게 (재검토 nit)
+    // 돌아오면 그 장면을 연 버튼으로, 그 버튼이 없어졌으면(재조회로 arrivedVia·stayStart 사라짐) [닫기] 로 — body 로 떨어지지 않게 (재검토 nit)
     if (refocus === 'via' && step === 'main') (viaButtonRef.current ?? closeRef.current)?.focus();
-    if (refocus === 'back' && step === 'via') backRef.current?.focus();
+    if (refocus === 'start' && step === 'main') (startButtonRef.current ?? closeRef.current)?.focus();
+    if (refocus === 'back' && step !== 'main') backRef.current?.focus();
     if (refocus) setRefocus(null);
   }, [refocus, step]);
 
   const info = typeInfo(e);
 
-  if (step === 'via') {
+  if (step !== 'main') {
+    const from = step;
     const shown = via.status === 'ready' ? via.event : null;
+    const title =
+      from === 'via'
+        ? shown
+          ? `${typeInfo(shown).label} · 도착 전 장면`
+          : '도착 전 이동 장면'
+        : shown
+          ? `${typeInfo(shown).label} · 시작 장면`
+          : '체류 시작 장면';
     return (
-      <Dialog title={shown ? `${typeInfo(shown).label} · 도착 전 장면` : '도착 전 이동 장면'} wide onClose={onClose}>
+      <Dialog title={title} wide onClose={onClose}>
         <div className="evd">
           <p className="evd__via">
             <button
@@ -284,7 +309,7 @@ function EventDialog({
               className="btn btn--ghost btn--small"
               onClick={() => {
                 setStep('main');
-                setRefocus('via');
+                setRefocus(from);
               }}
             >
               ← {info.label} 장면으로 돌아가기
@@ -336,6 +361,22 @@ function EventDialog({
             </button>
           </p>
         ) : null}
+        {stayStart ? (
+          // 접힌 체류 시작(서버 stayStart) — 녹화가 없는 체류의 시작 장면도 여기서 연다. 재생은 그대로(체류 전체 녹화)
+          <p className="evd__via">
+            <button
+              ref={startButtonRef}
+              type="button"
+              className="btn btn--ghost btn--small"
+              onClick={() => {
+                setStep('start');
+                setRefocus('back');
+              }}
+            >
+              머물기 시작 장면 보기
+            </button>
+          </p>
+        ) : null}
         <EventDetail event={e} onExpired={onExpired} clipPendingNote={clipPendingNote} />
       </div>
       <div className="dialog__actions">
@@ -364,6 +405,7 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
   const photoOnly = !e.clip && isPhotoOnly(e.type);
   const companions = companionsLine(e);
   const dwell = leavingDwell(e);
+  const started = stayStartLabel(e);
   /** 체류 전체 녹화(서버 recording). 있으면 이벤트 클립 대신 — 오류 때 "이벤트 영상으로 보기" 로 클립으로 돌아갈 수 있다 */
   const rec = validRecording(e.recording);
   // 열 때 녹화가 없었으면(서버가 live 앞 조각을 기다리는 동안 null) 클립으로 시작 — 나중에 값이 생겨도 보던 클립을 끊지 않고
@@ -390,6 +432,7 @@ function EventDetail({ event: e, onExpired, clipPendingNote }: { event: FeedEven
         {formatDateTime(e.occurredAt)}
         {subject ? <> · {subject}</> : null} · <span className="mono">{e.cameraId}</span>
       </p>
+      {started ? <p className="evd__with">{started}</p> : null}
       {dwell ? <p className="evd__with">머문 시간: {formatDwell(e.dwellSec)}</p> : null}
       {companions ? <p className="evd__with">함께: {companions}</p> : null}
       {e.description ? <p className="evd__desc">{e.description}</p> : null}

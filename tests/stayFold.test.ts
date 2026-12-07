@@ -1,0 +1,141 @@
+// 체류 카드 합치기 화면 규칙 (서버 1529794, 12-07 사용자 결정 — 한 체류의 "오래 머무름" + "자리 떠남" 을 ENDED 한 카드로).
+// 실행: npm run test
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import type { FeedEvent } from '../src/api/types.ts';
+import { formatShortDateTime } from '../src/lib/format.ts';
+import {
+  foldedCardFor,
+  hideFolded,
+  loiteringLabel,
+  mergeAfterPage,
+  stayStartLabel,
+  stayStartOf,
+} from '../src/lib/eventKinds.ts';
+
+// 지역 시각으로 만든다 — 시험 기계의 시간대와 상관없이 "15:21" 이 나오게
+const START = new Date(2026, 11, 7, 15, 21, 4).toISOString();
+const END = new Date(2026, 11, 7, 15, 40, 0).toISOString();
+
+function ev(eventId: string, extra: Partial<FeedEvent> = {}): FeedEvent {
+  return {
+    eventId,
+    cameraId: 'cam-1',
+    type: 'LOITERING',
+    typeCode: 1,
+    classId: 0,
+    occurredAt: END,
+    description: null,
+    localId: null,
+    personName: null,
+    clip: null,
+    snapshotUrl: null,
+    unread: false,
+    companions: [],
+    ...extra,
+  };
+}
+
+const ended = (id: string, startId: string | null, extra: Partial<FeedEvent> = {}) =>
+  ev(id, { phase: 'ENDED', dwellSec: 1136, stayStart: startId ? { eventId: startId, occurredAt: START } : null, ...extra });
+const started = (id: string, extra: Partial<FeedEvent> = {}) => ev(id, { phase: 'STARTED', occurredAt: START, ...extra });
+
+describe('stayStartOf — 자리 떠남에 접힌 체류 시작', () => {
+  test('ENDED + stayStart → 그 값', () => {
+    assert.deepEqual(stayStartOf(ended('e', 's')), { eventId: 's', occurredAt: START });
+  });
+
+  test('옛 서버(필드 없음)·null·빈 id·ENDED 가 아님 → null (지금처럼 두 장)', () => {
+    assert.equal(stayStartOf(ev('e', { phase: 'ENDED' })), null);
+    assert.equal(stayStartOf(ended('e', null)), null);
+    assert.equal(stayStartOf(ev('e', { phase: 'ENDED', stayStart: { eventId: ' ', occurredAt: START } })), null);
+    // STARTED·다른 종류에 잘못 실려 와도 쓰지 않는다
+    assert.equal(stayStartOf(started('s', { stayStart: { eventId: 'x', occurredAt: START } })), null);
+    assert.equal(stayStartOf(ev('f', { type: 'FALL', stayStart: { eventId: 'x', occurredAt: START } })), null);
+  });
+});
+
+describe('종류 문구·머물기 시작 시각', () => {
+  test('loiteringLabel: 접힌 떠남 / 떠남 / 시작·옛 서버 / 다른 종류', () => {
+    assert.equal(loiteringLabel(ended('e', 's')), '오래 머물다 자리 떠남');
+    assert.equal(loiteringLabel(ended('e', null)), '자리 떠남');
+    assert.equal(loiteringLabel(started('s')), '오래 머무름');
+    assert.equal(loiteringLabel(ev('old')), '오래 머무름');
+    assert.equal(loiteringLabel(ev('f', { type: 'FALL' })), null);
+  });
+
+  test('stayStartLabel: 같은 날이면 "머물기 시작 HH:MM"', () => {
+    assert.equal(stayStartLabel(ended('e', 's')), '머물기 시작 15:21');
+    const morning = new Date(2026, 11, 7, 9, 5).toISOString();
+    assert.equal(
+      stayStartLabel(ended('e', null, { stayStart: { eventId: 's', occurredAt: morning } })),
+      '머물기 시작 09:05',
+    );
+  });
+
+  test('stayStartLabel: 자정을 넘긴 체류는 날짜까지', () => {
+    const lateStart = new Date(2026, 11, 7, 23, 50).toISOString();
+    const nextDay = new Date(2026, 11, 8, 0, 30).toISOString();
+    const e = ended('e', null, { occurredAt: nextDay, stayStart: { eventId: 's', occurredAt: lateStart } });
+    const label = stayStartLabel(e);
+    assert.equal(label, `머물기 시작 ${formatShortDateTime(lateStart, new Date(nextDay))}`);
+    assert.ok(label?.includes('7일'));
+  });
+
+  test('stayStartLabel: 접히지 않음·시각을 읽을 수 없음 → null (줄을 그리지 않는다)', () => {
+    assert.equal(stayStartLabel(ended('e', null)), null);
+    assert.equal(stayStartLabel(started('s')), null);
+    assert.equal(stayStartLabel(ended('e', null, { stayStart: { eventId: 's', occurredAt: 'nope' } })), null);
+  });
+});
+
+describe('hideFolded — 다른 카드의 stayStart 가 가리키는 체류 시작도 뺀다', () => {
+  test('떠나기 전에 받은 STARTED 가 ENDED 와 한 목록에 남지 않는다', () => {
+    const items = [ended('e', 's'), started('s'), ev('older', { type: 'FALL' })];
+    assert.deepEqual(hideFolded(items).map((x) => x.eventId), ['e', 'older']);
+  });
+
+  test('재조회 병합(mergeAfterPage)으로 남은 옛 STARTED 도 빠진다', () => {
+    const loaded = [started('s'), ev('old', { type: 'FALL', occurredAt: new Date(2026, 11, 7, 10, 0).toISOString() })];
+    const page = [ended('e', 's')];
+    const merged = mergeAfterPage(page, loaded);
+    assert.ok(merged.some((x) => x.eventId === 's'), '병합만으로는 남는다');
+    assert.deepEqual(hideFolded(merged).map((x) => x.eventId), ['e', 'old']);
+  });
+
+  test('ENDED 가 목록에 없으면(사람별 목록에서 ENDED 가 다른 사람 것 등) STARTED 는 보인다 — foldedInto 로는 숨기지 않는다', () => {
+    const items = [started('s', { foldedInto: 'e' }), ev('older', { type: 'FALL' })];
+    assert.deepEqual(hideFolded(items).map((x) => x.eventId), ['s', 'older']);
+  });
+
+  test('도착 접기(arrivedVia)와 같이 와도 둘 다 뺀다 — ENDED 가 STARTED 의 arrivedVia 를 물려받음', () => {
+    const items = [
+      ended('e', 's', { arrivedVia: { eventId: 't', occurredAt: START } }),
+      started('s'),
+      ev('t', { type: 'TRANSIT' }),
+    ];
+    assert.deepEqual(hideFolded(items).map((x) => x.eventId), ['e']);
+  });
+
+  test('옛 서버·FEED_FOLD_STAYS=false(stayStart 없음·null) → 두 장 그대로', () => {
+    const items = [ev('e', { phase: 'ENDED' }), ended('e2', null), started('s')];
+    assert.deepEqual(hideFolded(items).map((x) => x.eventId), ['e', 'e2', 's']);
+  });
+
+  test('자기 자신을 가리키는 이상한 값으로는 자기를 숨기지 않는다', () => {
+    assert.deepEqual(hideFolded([ended('e', 'e')]).map((x) => x.eventId), ['e']);
+  });
+});
+
+describe('foldedCardFor — 열어 둔 체류 시작이 접히면 대화상자를 떠남 카드로', () => {
+  test('열어 둔 STARTED 가 빠지고 ENDED 의 stayStart 가 그것 → ENDED id', () => {
+    assert.equal(foldedCardFor([ended('e', 's'), ev('x')], 's'), 'e');
+  });
+
+  test('아직 목록에 있거나·접힌 곳이 없거나·열린 것이 없으면 null', () => {
+    assert.equal(foldedCardFor([ended('e', 's'), started('s')], 's'), null);
+    assert.equal(foldedCardFor([ev('x')], 's'), null);
+    assert.equal(foldedCardFor([ended('e', 's')], null), null);
+    assert.equal(foldedCardFor([ended('e', 's')], 'e'), null);
+  });
+});

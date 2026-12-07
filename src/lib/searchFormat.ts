@@ -1,13 +1,14 @@
 /**
  * 검색 화면의 순수 함수: 검색어 검사, 서버 해석(interpreted) → 사람이 읽는 문구.
  *
- * 다른 모듈을 값으로 import 하지 않는다 — `npm run test`(node:test + Node 의 TS type stripping)가 이 파일을
- * 번들러 없이 바로 읽기 때문이다(import type 은 지워져서 괜찮다).
+ * 종류·주체 이름은 lib/eventKinds.ts 한 곳에서 가져온다(카드와 같은 이름). `npm run test` 는 tests/resolve-ts.mjs hook 으로
+ * 확장자 없는 상대 import 를 풀어 번들러 없이도 이 import 를 읽는다.
  *
  * 시각은 서버가 해석한 기준(Asia/Seoul)으로 보여 준다. 한국은 일광 절약 시간이 없어 UTC+9 고정으로 계산한다
  * (Intl 시간대 데이터에 기대지 않아 결과가 실행 환경과 무관하다).
  */
-import type { SearchInterpreted } from '../api/types';
+import type { SearchInterpreted, SearchPlace } from '../api/types';
+import { eventTypeLabel, searchSubjectLabel } from './eventKinds';
 
 /** 서버 상한 (rag_design 11절: 1~200 code point). */
 export const MAX_QUERY_LENGTH = 200;
@@ -184,9 +185,45 @@ function meaningfulText(text: string | null | undefined): string {
   return /[\p{L}\p{N}]/u.test(t) ? t : '';
 }
 
+/** 배열이 아니면(옛 서버 — 필드 없음·null) 빈 배열. */
+function listOf<T>(value: readonly T[] | null | undefined): readonly T[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** 같은 문구는 한 번만, 순서는 서버 순서. 서버는 여러 값을 ANY 로 건다 → "또는" 으로 잇는다. */
+function anyOf(labels: readonly (string | null)[]): string | null {
+  const unique = [...new Set(labels.filter((l): l is string => !!l))];
+  return unique.length > 0 ? unique.join(' 또는 ') : null;
+}
+
+/** 위치 조건 하나 → "소파 위" · "TV 앞" · 관계 무관이면 이름만 ("식탁"). 이름이 비면 null(표시 생략). */
+export function placeLabel(p: Pick<SearchPlace, 'name' | 'relation'> | null | undefined): string | null {
+  const name = typeof p?.name === 'string' ? p.name.trim() : '';
+  if (!name) return null;
+  if (p?.relation === 'ON') return `${name} 위`;
+  if (p?.relation === 'IN_FRONT') return `${name} 앞`;
+  return name;
+}
+
+/** 종류 조건 → "넘어짐 또는 오래 머무름". 모르는 값은 생략, 남는 게 없으면 null. */
+export function typesLabel(types: readonly string[] | null | undefined): string | null {
+  return anyOf(listOf(types).map((t) => (typeof t === 'string' ? eventTypeLabel(t) : null)));
+}
+
+/** 주체 조건 → "고양이 또는 강아지". 모르는 값은 생략. */
+export function subjectsLabel(subjects: readonly string[] | null | undefined): string | null {
+  return anyOf(listOf(subjects).map((s) => (typeof s === 'string' ? searchSubjectLabel(s) : null)));
+}
+
+/** 위치 조건 → "소파 위 또는 TV 앞". */
+export function placesLabel(places: readonly SearchPlace[] | null | undefined): string | null {
+  return anyOf(listOf(places).map(placeLabel));
+}
+
 /**
  * 서버 해석 → 화면 한 줄의 조각들(" · " 로 잇는다). 예:
- * ["11월 29일(어제)", "18–22시", "‘넘어진 사람’으로 검색"]. 조건이 하나도 없으면 빈 배열.
+ * ["11월 29일(어제)", "18–22시", "넘어짐", "고양이", "소파 위", "‘넘어진 사람’으로 검색"]. 조건이 하나도 없으면 빈 배열.
+ * 순서: 기간 · 시간대 · 사람 · 종류 · 주체 · 위치 · 의미 문장. 종류·주체·위치(12-08)는 옛 서버에 없으면 생략.
  * 의미 문장이 비고 조건만 있으면 "최근 이벤트에서 찾음"(필터만 질의 — 최신순).
  */
 export function describeInterpreted(i: SearchInterpreted, nowMs: number): string[] {
@@ -197,6 +234,9 @@ export function describeInterpreted(i: SearchInterpreted, nowMs: number): string
   if (hours) parts.push(hours);
   const people = (i.people ?? []).filter((p) => p.trim() !== '');
   if (people.length > 0) parts.push(people.join(', '));
+  for (const label of [typesLabel(i.types), subjectsLabel(i.subjects), placesLabel(i.places)]) {
+    if (label) parts.push(label);
+  }
   const text = meaningfulText(i.text);
   if (text) parts.push(`‘${text}’${josaEuro(text)} 검색`);
   else if (parts.length > 0) parts.push('최근 이벤트에서 찾음');

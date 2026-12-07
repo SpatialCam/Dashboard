@@ -5,6 +5,7 @@ import {
   cardMedia,
   cardThumb,
   companionsLine,
+  eventTypeLabel,
   formatDwell,
   isLeaving,
   isPhotoOnly,
@@ -59,21 +60,26 @@ const ICON_MOVE = 'M5 12h14m-6-6 6 6-6 6';
 const ICON_LEAVE = 'M14 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4M3 12h11m-4-4 4 4-4 4';
 const ICON_OTHER = 'M12 8v4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z';
 
-/** 서버 type 이름 → 화면 문구. 모르는 종류(UNRECOGNIZED 등)도 "기타 이벤트" 로 보여 준다. */
+/**
+ * 서버 type 이름 → 화면 문구. 종류 이름은 lib/eventKinds.ts eventTypeLabel 한 곳(검색 조건 줄과 같은 이름).
+ * 모르는 종류(UNRECOGNIZED 등)도 "기타 이벤트" 로 보여 준다.
+ */
 function typeInfo(e: FeedEvent): TypeInfo {
+  const other = `기타 이벤트 (${e.typeCode})`;
+  const label = eventTypeLabel(e.type) ?? other;
   switch (e.type) {
     case 'FALL':
-      return { label: '넘어짐', tone: 'alert', icon: ICON_ALERT };
+      return { label, tone: 'alert', icon: ICON_ALERT };
     case 'UNKNOWN_DETECTED':
-      return { label: '처음 보는 사람', tone: 'person', icon: ICON_PERSON };
+      return { label, tone: 'person', icon: ICON_PERSON };
     case 'LOITERING':
       // 체류 끝은 "자리 떠남" (서버 phase, 12-04), 시작이 접혔으면 "오래 머물다 자리 떠남" (서버 1529794, 12-07).
       // 옛 서버(phase 없음)는 시작·끝 모두 "오래 머무름" — 문구는 lib/eventKinds.ts loiteringLabel
-      return { label: loiteringLabel(e) ?? '오래 머무름', tone: 'normal', icon: isLeaving(e) ? ICON_LEAVE : ICON_CLOCK };
+      return { label: loiteringLabel(e) ?? label, tone: 'normal', icon: isLeaving(e) ? ICON_LEAVE : ICON_CLOCK };
     case 'TRANSIT':
-      return { label: '이동', tone: 'normal', icon: ICON_MOVE };
+      return { label, tone: 'normal', icon: ICON_MOVE };
     default:
-      return { label: `기타 이벤트 (${e.typeCode})`, tone: 'normal', icon: ICON_OTHER };
+      return { label: other, tone: 'normal', icon: ICON_OTHER };
   }
 }
 

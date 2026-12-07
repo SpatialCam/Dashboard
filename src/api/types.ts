@@ -239,6 +239,23 @@ export interface SearchInterpreted {
   people: string[];
   /** 시간·사람 표현을 뺀 의미 문장. 비면 필터만 검색(최신순) */
   text: string;
+  /**
+   * 검색 조건 필터 (서버 search_filters, 12-08 — 필드 추가만). 옛 서버는 세 필드가 없다 → 화면은 [] 로 본다
+   * (lib/searchFormat.ts describeInterpreted). 여러 값은 서버가 ANY 로 건다.
+   * types: 이벤트 종류 FALL·LOITERING·TRANSIT·UNKNOWN_DETECTED 중. subjects: "person"·"cat"·"dog".
+   */
+  types?: string[] | null;
+  subjects?: string[] | null;
+  /** 가구 기준 위치. name 은 서버가 주는 한국어 이름(소파·TV …) */
+  places?: SearchPlace[] | null;
+}
+
+/** SearchController.Interpreted.places 항목. relation null = 관계 무관(그 가구 근처 어디든) */
+export interface SearchPlace {
+  /** event_places 의 COCO id (couch 57, tv 62 …) */
+  classId: number;
+  name: string;
+  relation: 'ON' | 'IN_FRONT' | null;
 }
 
 /**
@@ -250,7 +267,10 @@ export interface SearchItem extends FeedEvent {
   score: number | null;
   /** "text" (6-2 부터 "frame", "person"). 필터만 검색이면 [] */
   matchedBy: string[];
-  /** 같은 체류의 STARTED·ENDED 를 하나로 접은 키 (대표 1건만 온다) */
+  /**
+   * 같은 체류의 STARTED·ENDED 를 하나로 접은 키 (대표 1건만 온다). 검색 조건 필터(12-08)부터 대표는 ENDED 가 있으면 ENDED 이고
+   * 피드와 같은 stayStart·arrivedVia 를 싣는다 → 같은 EventCard 가 피드와 같은 접힌 "자리 떠남" 카드로 그린다.
+   */
   episodeKey: string;
 }
 

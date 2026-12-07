@@ -49,7 +49,7 @@ export function stayStartOf(
  */
 export function loiteringLabel(e: Pick<FeedEvent, 'type' | 'phase' | 'stayStart'>): string | null {
   if (e.type !== 'LOITERING') return null;
-  if (!isLeaving(e)) return '오래 머무름';
+  if (!isLeaving(e)) return eventTypeLabel('LOITERING');
   return stayStartOf(e) ? '오래 머물다 자리 떠남' : '자리 떠남';
 }
 
@@ -75,6 +75,22 @@ export function leavingDwell(e: Pick<FeedEvent, 'type' | 'phase' | 'dwellSec'>):
   if (!isLeaving(e)) return null;
   const d = formatDwell(e.dwellSec);
   return d ? `${d} 머묾` : null;
+}
+
+/**
+ * 서버 type 이름 → 종류 이름 — **여기 한 곳** (카드 머리줄 EventCard, 검색 "검색 조건" 줄 searchFormat 이 같이 쓴다).
+ * 체류(LOITERING)는 종류 이름 "오래 머무름" 이고, 카드의 단계별 문구(자리 떠남 등)는 loiteringLabel 이 정한다.
+ * 모르는 종류는 null (카드는 "기타 이벤트 (code)", 검색 조건 줄은 생략).
+ */
+const TYPE_LABELS: ReadonlyMap<string, string> = new Map([
+  ['FALL', '넘어짐'],
+  ['LOITERING', '오래 머무름'],
+  ['TRANSIT', '이동'],
+  ['UNKNOWN_DETECTED', '처음 보는 사람'],
+]);
+
+export function eventTypeLabel(type: string): string | null {
+  return TYPE_LABELS.get(type) ?? null;
 }
 
 /** 이 종류는 영상이 오지 않는다 (clip 이 null 이어도 "도착 대기" 가 아니다). */
@@ -142,6 +158,23 @@ export function nonPersonKind(classId: number): { name: string; unit: string } {
       return { name: '강아지', unit: '마리' };
     default:
       return { name: '기타 대상', unit: '개' };
+  }
+}
+
+/**
+ * 검색 해석의 주체 조건(서버 interpreted.subjects: "person" | "cat" | "dog") → 이름. 모르는 값은 null(표시 생략).
+ * 동물 이름은 카드와 같은 nonPersonKind.
+ */
+export function searchSubjectLabel(subject: string): string | null {
+  switch (subject) {
+    case 'person':
+      return '사람';
+    case 'cat':
+      return nonPersonKind(CLASS_CAT).name;
+    case 'dog':
+      return nonPersonKind(CLASS_DOG).name;
+    default:
+      return null;
   }
 }
 

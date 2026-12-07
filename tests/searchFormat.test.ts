@@ -7,10 +7,15 @@ import {
   hoursLabel,
   josaEuro,
   periodLabel,
+  placeLabel,
+  placesLabel,
   queryProblem,
+  subjectsLabel,
   textLength,
   textProblem,
+  typesLabel,
 } from '../src/lib/searchFormat.ts';
+import type { SearchInterpreted, SearchPlace } from '../src/api/types.ts';
 
 /** 기준 시각: 2026-11-30 15:00 KST */
 const NOW = Date.parse('2026-11-30T15:00:00+09:00');
@@ -229,5 +234,79 @@ describe('describeInterpreted', () => {
   });
   test('조건 없음 ("?") → 빈 배열', () => {
     assert.deepEqual(describeInterpreted({ from: null, to: null, hours: null, people: [], text: '' }, NOW), []);
+  });
+});
+
+// 검색 조건 필터 (서버 search_filters, 12-08): interpreted.types·subjects·places
+const SOFA_ON: SearchPlace = { classId: 57, name: '소파', relation: 'ON' };
+const TV_FRONT: SearchPlace = { classId: 62, name: 'TV', relation: 'IN_FRONT' };
+const TABLE_ANY: SearchPlace = { classId: 60, name: '식탁', relation: null };
+const BASE: SearchInterpreted = { from: null, to: null, hours: null, people: [], text: '' };
+
+describe('검색 조건 필터 문구 (종류·대상·위치)', () => {
+  test('종류: 카드와 같은 한국어 이름, 여러 개는 "또는"', () => {
+    assert.equal(typesLabel(['FALL']), '넘어짐');
+    assert.equal(typesLabel(['LOITERING']), '오래 머무름');
+    assert.equal(typesLabel(['TRANSIT', 'UNKNOWN_DETECTED']), '이동 또는 처음 보는 사람');
+  });
+
+  test('대상: 사람·고양이·강아지', () => {
+    assert.equal(subjectsLabel(['person']), '사람');
+    assert.equal(subjectsLabel(['cat', 'dog']), '고양이 또는 강아지');
+  });
+
+  test('위치: "소파 위" · "TV 앞" · 관계 무관이면 이름만', () => {
+    assert.equal(placeLabel(SOFA_ON), '소파 위');
+    assert.equal(placeLabel(TV_FRONT), 'TV 앞');
+    assert.equal(placeLabel(TABLE_ANY), '식탁');
+    assert.equal(placesLabel([SOFA_ON, TV_FRONT]), '소파 위 또는 TV 앞');
+  });
+
+  test('모르는 값·빈 이름·중복은 생략, 남는 게 없으면 null', () => {
+    assert.equal(typesLabel(['FALL', 'SOMETHING_NEW', 'FALL']), '넘어짐');
+    assert.equal(typesLabel(['SOMETHING_NEW']), null);
+    assert.equal(subjectsLabel(['bird']), null);
+    assert.equal(placeLabel({ name: '  ', relation: 'ON' }), null);
+    assert.equal(placesLabel([{ classId: 57, name: '', relation: 'ON' }]), null);
+    assert.equal(typesLabel([]), null);
+  });
+
+  test('describeInterpreted: 사람 뒤·의미 문장 앞에 종류 · 대상 · 위치 순서', () => {
+    assert.deepEqual(
+      describeInterpreted(
+        {
+          ...BASE,
+          from: '2026-11-29T00:00:00+09:00',
+          to: '2026-11-30T00:00:00+09:00',
+          people: ['엄마'],
+          text: '모르는 사람',
+          types: ['FALL'],
+          subjects: ['person'],
+          places: [SOFA_ON],
+        },
+        NOW,
+      ),
+      ['11월 29일(어제)', '엄마', '넘어짐', '사람', '소파 위', '‘모르는 사람’으로 검색'],
+    );
+  });
+
+  test('조건만 있고 의미 문장이 비면 "최근 이벤트에서 찾음" (필터만 질의)', () => {
+    assert.deepEqual(
+      describeInterpreted({ ...BASE, types: ['LOITERING'], subjects: ['cat'], places: [TV_FRONT] }, NOW),
+      ['오래 머무름', '고양이', 'TV 앞', '최근 이벤트에서 찾음'],
+    );
+  });
+
+  test('옛 서버: 세 필드가 없거나 null 이면 [] 처럼 — 지금 문구 그대로', () => {
+    // 옛 서버 응답 그대로(필드 없음)
+    assert.deepEqual(describeInterpreted({ ...BASE, text: '넘어진 사람' }, NOW), ['‘넘어진 사람’으로 검색']);
+    assert.deepEqual(
+      describeInterpreted({ ...BASE, text: '넘어진 사람', types: null, subjects: null, places: null }, NOW),
+      ['‘넘어진 사람’으로 검색'],
+    );
+    assert.deepEqual(describeInterpreted({ ...BASE, types: [], subjects: [], places: [] }, NOW), []);
+    // 형식이 어긋난 값(배열이 아님)도 던지지 않고 생략
+    const odd = { ...BASE, types: 'FALL', places: {} } as unknown as SearchInterpreted;
+    assert.deepEqual(describeInterpreted(odd, NOW), []);
   });
 });

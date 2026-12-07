@@ -1,14 +1,18 @@
 // 체류 카드 합치기 화면 규칙 (서버 1529794, 12-07 사용자 결정 — 한 체류의 "오래 머무름" + "자리 떠남" 을 ENDED 한 카드로).
 // 실행: npm run test
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
-import type { FeedEvent } from '../src/api/types.ts';
+import type { FeedEvent, SearchItem } from '../src/api/types.ts';
+import { deleteConfirmText, removeEvents } from '../src/lib/eventDelete.ts';
 import { formatShortDateTime } from '../src/lib/format.ts';
 import {
   foldedCardFor,
   hideFolded,
+  leavingDwell,
   loiteringLabel,
   mergeAfterPage,
+  replaceEvent,
   stayStartLabel,
   stayStartOf,
 } from '../src/lib/eventKinds.ts';
@@ -137,5 +141,52 @@ describe('foldedCardFor — 열어 둔 체류 시작이 접히면 대화상자�
     assert.equal(foldedCardFor([ev('x')], 's'), null);
     assert.equal(foldedCardFor([ended('e', 's')], null), null);
     assert.equal(foldedCardFor([ended('e', 's')], 'e'), null);
+  });
+});
+
+// 검색 결과의 체류 (서버 search_filters, 12-08): 대표가 ENDED + stayStart — 피드와 같은 EventCard·같은 규칙으로 그린다
+describe('검색 결과의 접힌 자리 떠남 카드', () => {
+  const asSearch = (e: FeedEvent): SearchItem => ({ ...e, score: 0.42, matchedBy: ['text'], episodeKey: 'cam-1:ep-7' });
+  const feedCard = ended('e', 's', { arrivedVia: { eventId: 'v', occurredAt: START } });
+  const searchCard = asSearch(feedCard);
+
+  test('검색 항목도 피드 카드와 같은 문구 (종류·머물기 시작·머문 시간)', () => {
+    assert.equal(loiteringLabel(searchCard), '오래 머물다 자리 떠남');
+    assert.equal(loiteringLabel(searchCard), loiteringLabel(feedCard));
+    assert.equal(stayStartLabel(searchCard), '머물기 시작 15:21');
+    assert.equal(leavingDwell(searchCard), leavingDwell(feedCard));
+    assert.deepEqual(stayStartOf(searchCard), { eventId: 's', occurredAt: START });
+  });
+
+  test('머무는 중(ENDED 없음 → 대표 STARTED)·스위치 off(stayStart 없음)는 지금 검색 카드 그대로', () => {
+    assert.equal(loiteringLabel(asSearch(started('s'))), '오래 머무름');
+    assert.equal(stayStartLabel(asSearch(started('s'))), null);
+    assert.equal(loiteringLabel(asSearch(ended('e', null))), '자리 떠남');
+  });
+
+  test('검색 카드의 삭제 확인 문구는 피드 카드와 같다 (기존 문구 유지)', () => {
+    assert.deepEqual(deleteConfirmText(searchCard), deleteConfirmText(feedCard));
+    assert.deepEqual(deleteConfirmText(asSearch(ended('e', 's'))), {
+      what: '이 이벤트의 영상·대표 사진·고친 설명이',
+      notes: ['같은 체류의 ‘오래 머무름’·‘자리 떠남’ 카드도 함께 삭제됩니다.', '다른 이벤트와 함께 쓰는 영상은 그 이벤트에 남습니다.'],
+    });
+  });
+
+  test('설명 고치기 응답(EventView)으로 바꿔도 접힘·검색 필드가 남고, 삭제 신호(ENDED·STARTED)로 카드가 빠진다', () => {
+    const updated = ended('e', 's', { description: '고친 설명' });
+    const [after] = replaceEvent([searchCard], updated);
+    assert.equal(after?.description, '고친 설명');
+    assert.equal(loiteringLabel(after!), '오래 머물다 자리 떠남');
+    assert.equal(after?.episodeKey, 'cam-1:ep-7');
+    assert.deepEqual(removeEvents([searchCard], ['e', 's']), []);
+  });
+
+  test('검색 화면은 같은 EventCard 로 그리고 따로 접지 않는다 (중복 구현 없음)', () => {
+    const screen = readFileSync(new URL('../src/screens/SearchScreen.tsx', import.meta.url), 'utf8');
+    assert.ok(/import \{ EventCard \} from '\.\.\/components\/EventCard'/.test(screen));
+    assert.ok(/<EventCard\b/.test(screen));
+    assert.ok(/<EventDeleteDialog\b/.test(screen));
+    // 접힘 판단은 EventCard·eventKinds 몫 — 검색 결과에는 hideFolded 를 쓰지 않는다(서버가 이미 하나로 접어 보냄)
+    assert.ok(!/hideFolded|stayStart/.test(screen));
   });
 });

@@ -20,7 +20,7 @@ import {
   queryProblem,
   textLength,
 } from '../lib/searchFormat';
-import { deletedEventIds, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
+import { deletedEventIds, dialogsAfterDelete, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
 import { focusEventCard } from '../lib/focusCard';
 import { useStreamSignal } from '../realtime/StreamContext';
 import { NoCameras, PageHead, type ScreenProps } from './common';
@@ -49,6 +49,8 @@ interface Props extends ScreenProps {
   onMemory: (update: (prev: SearchMemory) => SearchMemory) => void;
   /** 검색 중 503 search-disabled — Shell 이 탭을 조용히 숨긴다(사용자에게 알리지 않음). */
   onDisabled: () => void;
+  /** 이 화면에서 이벤트를 지운 뒤 — 안 읽음 배지를 다시 받는다 */
+  onDeleted: () => void;
 }
 
 export function SearchScreen({ hasCameras, onGoCameras, ...rest }: Props) {
@@ -65,7 +67,7 @@ export function SearchScreen({ hasCameras, onGoCameras, ...rest }: Props) {
 
 const MESSAGE_UNAVAILABLE = '지금은 검색할 수 없습니다. 잠시 후 다시 시도해 주세요.';
 
-function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>) {
+function Search({ memory, onMemory, onDisabled, onDeleted }: Omit<Props, keyof ScreenProps>) {
   const inputId = useId();
   const hintId = useId();
   /** 진행 중인 검색어 (없으면 null) */
@@ -76,6 +78,9 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
   const [expired, setExpired] = useState(false);
   /** 설명을 고치는 중인 결과 항목 */
   const [editing, setEditing] = useState<FeedEvent | null>(null);
+  /** 설명 고치기가 지금 열려 있는가 — 창이 닫힌 뒤 늦게 온 저장 응답을 가려낸다 */
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   /** 삭제 확인 중인 결과 항목 */
   const [deleting, setDeleting] = useState<FeedEvent | null>(null);
   const toast = useToast();
@@ -148,6 +153,7 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
    * 이 둘 중 하나가 바뀌면(예: 검색 중에도 이전 결과를 보여 줌) 여기서도 seq.current++ 로 진행 중 검색을 버려야 한다.
    */
   function onTagDone(updated: FeedEvent, message: string) {
+    if (editingRef.current === null) return; // 저장 중에 지워져 이미 닫고 알렸다 (검토 N2)
     setEditing(null);
     // 응답은 EventView 라 검색 필드(score·matchedBy·episodeKey)가 없다 → replaceEvent 가 이벤트 필드만 덮는다
     updateResultItems((items) => replaceEvent(items, updated));
@@ -156,6 +162,7 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
 
   /** 404(그사이 지워짐·접근 불가): 닫고 그 항목을 결과에서 뺀다 — 자동으로 다시 검색하지 않는 규칙은 그대로. */
   function onTagStale(eventId: string, message: string) {
+    if (editingRef.current === null) return; // 이미 event.deleted 로 닫고 알렸다 (검토 N2)
     setEditing(null);
     updateResultItems((items) => removeEvent(items, eventId));
     toast.push(message, 'error');
@@ -169,6 +176,7 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
     setDeleting(null);
     updateResultItems((items) => removeEvents(items, [eventId]));
     toast.push(message, tone);
+    onDeleted(); // SSE 가 끊겨 있어도 안 읽음 수를 다시 받게 (검토 N4)
   }
 
   // SSE event.deleted: 결과에서 빼는 것은 Shell 몫. 여기서는 보고 있던 대화상자(카드와 함께 사라짐)·설명 고치기를 정리한다.
@@ -176,13 +184,16 @@ function Search({ memory, onMemory, onDisabled }: Omit<Props, keyof ScreenProps>
   useStreamSignal((signal) => {
     if (signal.name !== 'event.deleted') return;
     const ids = deletedEventIds(signal.data);
-    const watching = (openId !== null && ids.includes(openId)) || (editing !== null && ids.includes(editing.eventId));
-    if (openId !== null && ids.includes(openId)) {
+    const after = dialogsAfterDelete({ openId, editingId: editingRef.current?.eventId ?? null }, ids);
+    if (after.closeOpen && openId !== null) {
       setOpenId(null);
       focusEventCard(openId);
     }
-    if (editing !== null && ids.includes(editing.eventId)) setEditing(null);
-    if (watching) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
+    if (after.closeEditing) {
+      editingRef.current = null;
+      setEditing(null);
+    }
+    if (after.notify) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
   });
 
   function onSubmit(e: FormEvent) {

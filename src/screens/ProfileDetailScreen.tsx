@@ -9,8 +9,9 @@ import { errorMessage, isStatus } from '../lib/errors';
 import { hideFolded, mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
-import { deletedEventIds, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
+import { deletedEventIds, dialogsAfterDelete, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
 import { focusEventCard } from '../lib/focusCard';
+import { createListGuard } from '../lib/listGuard';
 import { useStreamRefresh, useStreamSignal } from '../realtime/StreamContext';
 import { EventDeleteDialog } from './EventDeleteDialog';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
@@ -33,6 +34,8 @@ type ListState =
 interface Props extends ScreenProps {
   profileId: string;
   onBack: () => void;
+  /** 이 화면에서 이벤트를 지운 뒤 — 안 읽음 배지를 다시 받는다 */
+  onDeleted: () => void;
 }
 
 /**
@@ -41,7 +44,7 @@ interface Props extends ScreenProps {
  * - 읽음 처리(seen)를 하지 않는다 — 검색 결과처럼 안 읽음 표시만. 읽음은 이벤트 피드에서 한다.
  * - 이름은 서버가 발생 시각 기준(as-of)으로 풀어 준 그대로. 엣지가 두 사람을 한 id 로 합쳤으면 다른 사람 장면도 섞인다(데이터 문제).
  */
-export function ProfileDetailScreen({ hasCameras, onGoCameras, profileId, onBack }: Props) {
+export function ProfileDetailScreen({ hasCameras, onGoCameras, profileId, onBack, onDeleted }: Props) {
   if (!hasCameras) {
     return (
       <div className="page">
@@ -50,10 +53,10 @@ export function ProfileDetailScreen({ hasCameras, onGoCameras, profileId, onBack
       </div>
     );
   }
-  return <Detail profileId={profileId} onBack={onBack} />;
+  return <Detail profileId={profileId} onBack={onBack} onDeleted={onDeleted} />;
 }
 
-function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }) {
+function Detail({ profileId, onBack, onDeleted }: { profileId: string; onBack: () => void; onDeleted: () => void }) {
   const toast = useToast();
   // 사람 한 명을 받는 경로가 없다 → 목록에서 찾는다 (이름·사진·카메라. 이름 변경·삭제도 profile.changed 로 따라온다)
   const loadProfiles = useCallback((signal: AbortSignal) => profileApi.list(signal), []);
@@ -64,11 +67,15 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
   const [openId, setOpenId] = useState<string | null>(null);
   /** 설명을 고치는 중인 이벤트 (열 때의 값) */
   const [editing, setEditing] = useState<FeedEvent | null>(null);
+  /** 설명 고치기가 지금 열려 있는가 — 창이 닫힌 뒤 늦게 온 저장 응답을 가려낸다 */
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   /** 삭제 확인 중인 이벤트 (열 때의 값) */
   const [deleting, setDeleting] = useState<FeedEvent | null>(null);
   const itemsRef = useRef<FeedEvent[]>([]);
   const hasMoreRef = useRef(false);
-  const seq = useRef(0);
+  /** 재조회 순번·더 보기 중 삭제 기록 (lib/listGuard.ts) */
+  const [guard] = useState(createListGuard);
 
   useEffect(() => {
     itemsRef.current = list.status === 'ready' ? list.items : [];
@@ -77,12 +84,12 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
 
   /** 첫 페이지(이미 더 본 만큼까지)를 다시 받는다. 그보다 옛 항목은 그대로 이어 붙인다 (피드 EventsScreen 과 같은 규칙). */
   const refresh = useCallback(async () => {
-    const id = ++seq.current;
+    const id = guard.startRefresh();
     const loaded = itemsRef.current;
     const limit = Math.min(Math.max(loaded.length, PAGE), MAX_REFRESH);
     try {
       const page = await eventApi.listByProfile(profileId, limit, null);
-      if (id !== seq.current) return;
+      if (!guard.isCurrent(id)) return;
       const full = page.length === limit;
       const lastOfPage = page[page.length - 1];
       let items = page;
@@ -93,7 +100,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
       }
       setList({ status: 'ready', items: hideFolded(items), hasMore, refreshError: null });
     } catch (err) {
-      if (id !== seq.current || isStatus(err, 401)) return;
+      if (!guard.isCurrent(id) || isStatus(err, 401)) return;
       if (isStatus(err, 404) || isStatus(err, 400)) {
         setList({ status: 'notFound' });
         return;
@@ -112,7 +119,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
   useEffect(() => {
     void refresh();
     return () => {
-      seq.current++;
+      guard.invalidate();
       window.clearTimeout(refreshSoonTimer.current);
     };
   }, [refresh]);
@@ -129,30 +136,37 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
     if (loadingMore || !cursor) return;
     setLoadingMore(true);
     setMoreError(null);
+    // 기다리는 동안 지워진 카드는 응답에서 빼고, 그런 일이 있었으면 한 번 더 재조회 — 피드와 같다 (검토 S1, lib/listGuard.ts)
+    const token = guard.startMore();
     try {
       const more = await eventApi.listByProfile(profileId, PAGE, cursor);
+      const { items: fresh, stale } = guard.finishMore(token, more);
       setList((prev) =>
-        prev.status === 'ready' ? { ...prev, items: hideFolded(mergeEvents(prev.items, more)), hasMore: more.length === PAGE } : prev,
+        prev.status === 'ready' ? { ...prev, items: hideFolded(mergeEvents(prev.items, fresh)), hasMore: more.length === PAGE } : prev,
       );
+      if (stale) refreshSoon();
     } catch (err) {
       if (isStatus(err, 401)) return;
       if (isStatus(err, 404) || isStatus(err, 400)) setList({ status: 'notFound' });
       else setMoreError(errorMessage(err));
     } finally {
+      guard.endMore(token);
       setLoadingMore(false);
     }
   }
 
   /** 설명 저장 성공 — 피드와 같다: 그 항목을 바로 바꾸고, 먼저 시작된 재조회는 버린 뒤 새로 받는다(검토 S3). */
   function onTagDone(updated: FeedEvent, message: string) {
+    if (editingRef.current === null) return; // 저장 중에 지워져 이미 닫고 알렸다 (검토 N2)
     setEditing(null);
-    seq.current++;
+    guard.invalidate();
     setList((prev) => (prev.status === 'ready' ? { ...prev, items: hideFolded(replaceEvent(prev.items, updated)) } : prev));
     refreshSoon();
     toast.push(message, 'success');
   }
 
   function onTagStale(_eventId: string, message: string) {
+    if (editingRef.current === null) return; // 이미 event.deleted 로 닫고 알렸다 (검토 N2)
     setEditing(null);
     toast.push(message, 'error');
     void refresh();
@@ -160,7 +174,7 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
 
   /** 지워진 카드를 바로 빼고, 먼저 시작된 재조회는 버린 뒤 다시 받는다 — 피드(EventsScreen dropEvents)와 같은 규칙. */
   function dropEvents(eventIds: readonly string[]) {
-    seq.current++;
+    guard.noteDeleted(eventIds);
     setList((prev) => (prev.status === 'ready' ? { ...prev, items: hideFolded(removeEvents(prev.items, eventIds)) } : prev));
     refreshSoon();
   }
@@ -169,19 +183,23 @@ function Detail({ profileId, onBack }: { profileId: string; onBack: () => void }
     setDeleting(null);
     dropEvents([eventId]);
     toast.push(message, tone);
+    onDeleted(); // SSE 가 끊겨 있어도 안 읽음 수를 다시 받게 (검토 N4)
   }
 
-  // SSE event.deleted — 피드와 같다: 보고 있던 대화상자·설명 고치기는 닫고, 확인 창은 그대로 둔다
+  // SSE event.deleted — 피드와 같다(lib/eventDelete.ts dialogsAfterDelete): 보고 있던 대화상자·설명 고치기는 닫고, 확인 창은 그대로 둔다
   useStreamSignal((signal) => {
     if (signal.name !== 'event.deleted') return;
     const ids = deletedEventIds(signal.data);
-    const watching = (openId !== null && ids.includes(openId)) || (editing !== null && ids.includes(editing.eventId));
-    if (openId !== null && ids.includes(openId)) {
+    const after = dialogsAfterDelete({ openId, editingId: editingRef.current?.eventId ?? null }, ids);
+    if (after.closeOpen && openId !== null) {
       setOpenId(null);
       focusEventCard(openId);
     }
-    if (editing !== null && ids.includes(editing.eventId)) setEditing(null);
-    if (watching) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
+    if (after.closeEditing) {
+      editingRef.current = null;
+      setEditing(null);
+    }
+    if (after.notify) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
     dropEvents(ids);
   });
 

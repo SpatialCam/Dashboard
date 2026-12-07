@@ -305,6 +305,7 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
         hasCameras={hasCameras}
         onGoCameras={goCameras}
         onBack={() => navigate('profiles')}
+        onDeleted={() => void reloadUnread()}
       />
     );
   } else if (active === 'profiles') {
@@ -318,6 +319,7 @@ function ShellBody({ me, route, navigate, onLogout }: Props) {
           memory={searchMemory}
           onMemory={setSearchMemory}
           onDisabled={onSearchDisabled}
+          onDeleted={() => void reloadUnread()}
         />
       ) : (
         <Spinner />

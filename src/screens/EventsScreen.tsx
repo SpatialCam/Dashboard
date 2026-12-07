@@ -6,8 +6,9 @@ import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, Spinner } from '../components/ui';
 import { errorMessage, isStatus } from '../lib/errors';
 import { hideFolded, mergeAfterPage, mergeEvents, nextPageCursor, replaceEvent } from '../lib/eventKinds';
-import { deletedEventIds, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
+import { deletedEventIds, dialogsAfterDelete, EVENT_DELETED_ELSEWHERE, removeEvents } from '../lib/eventDelete';
 import { focusEventCard } from '../lib/focusCard';
+import { createListGuard } from '../lib/listGuard';
 import { useStreamRefresh, useStreamSignal } from '../realtime/StreamContext';
 import { NoCameras, PageHead, RefreshError, SIGNED_URL_REFRESH_MS, type ScreenProps } from './common';
 import { EventDeleteDialog } from './EventDeleteDialog';
@@ -48,12 +49,16 @@ function Feed({ onSeen }: { onSeen: () => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   /** 설명을 고치는 중인 이벤트 (열 때의 값 — 재조회로 목록이 바뀌어도 다이얼로그는 그대로) */
   const [editing, setEditing] = useState<FeedEvent | null>(null);
+  /** 설명 고치기가 지금 열려 있는가 — 창이 닫힌 뒤 늦게 온 저장 응답을 가려낸다 */
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   /** 삭제 확인 중인 이벤트 (열 때의 값) */
   const [deleting, setDeleting] = useState<FeedEvent | null>(null);
   const toast = useToast();
   const itemsRef = useRef<FeedEvent[]>([]);
   const hasMoreRef = useRef(false);
-  const seq = useRef(0);
+  /** 재조회 순번·더 보기 중 삭제 기록 (lib/listGuard.ts) */
+  const [guard] = useState(createListGuard);
   /** 이 화면을 보는 동안 한 번이라도 "안 읽음" 이었던 항목 — 읽음 처리 뒤 재조회해도 강조를 유지한다. */
   const highlighted = useRef(new Set<string>());
 
@@ -67,12 +72,12 @@ function Feed({ onSeen }: { onSeen: () => void }) {
 
   /** 첫 페이지(이미 더 본 만큼까지)를 다시 받는다. 그보다 옛 항목은 그대로 이어 붙인다. */
   const refresh = useCallback(async () => {
-    const id = ++seq.current;
+    const id = guard.startRefresh();
     const loaded = itemsRef.current;
     const limit = Math.min(Math.max(loaded.length, PAGE), MAX_REFRESH);
     try {
       const page = await eventApi.list(limit, null);
-      if (id !== seq.current) return;
+      if (!guard.isCurrent(id)) return;
       const full = page.length === limit;
       const lastOfPage = page[page.length - 1];
       let items = page;
@@ -84,7 +89,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
       }
       setFeed({ status: 'ready', items: hideFolded(items), hasMore, refreshError: null });
     } catch (err) {
-      if (id !== seq.current || isStatus(err, 401)) return;
+      if (!guard.isCurrent(id) || isStatus(err, 401)) return;
       const message = errorMessage(err);
       setFeed((prev) => (prev.status === 'ready' ? { ...prev, refreshError: message } : { status: 'error', message }));
     }
@@ -99,7 +104,7 @@ function Feed({ onSeen }: { onSeen: () => void }) {
   useEffect(() => {
     void refresh();
     return () => {
-      seq.current++;
+      guard.invalidate();
       window.clearTimeout(refreshSoonTimer.current);
     };
   }, [refresh]);
@@ -115,14 +120,19 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     if (loadingMore || !cursor) return;
     setLoadingMore(true);
     setMoreError(null);
+    // 기다리는 동안 지워진 카드는 응답(삭제 전 스냅샷)에서 빼고, 그런 일이 있었으면 한 번 더 재조회한다 (검토 S1, lib/listGuard.ts)
+    const token = guard.startMore();
     try {
       const more = await eventApi.list(PAGE, cursor);
+      const { items: fresh, stale } = guard.finishMore(token, more);
       setFeed((prev) =>
-        prev.status === 'ready' ? { ...prev, items: hideFolded(mergeEvents(prev.items, more)), hasMore: more.length === PAGE } : prev,
+        prev.status === 'ready' ? { ...prev, items: hideFolded(mergeEvents(prev.items, fresh)), hasMore: more.length === PAGE } : prev,
       );
+      if (stale) refreshSoon();
     } catch (err) {
       if (!isStatus(err, 401)) setMoreError(errorMessage(err));
     } finally {
+      guard.endMore(token);
       setLoadingMore(false);
     }
   }
@@ -181,8 +191,10 @@ function Feed({ onSeen }: { onSeen: () => void }) {
    * 덮을 수 있기 때문이다(검토 S3). 버린 재조회에 들어 있던 다른 변경도 이 재조회가 받는다.
    */
   function onTagDone(updated: FeedEvent, message: string) {
+    // 저장 중에 그 이벤트가 지워져 창이 이미 닫혔으면(event.deleted) 늦게 온 응답은 버린다 — 토스트가 겹치지 않게 (검토 N2)
+    if (editingRef.current === null) return;
     setEditing(null);
-    seq.current++;
+    guard.invalidate();
     setFeed((prev) => (prev.status === 'ready' ? { ...prev, items: hideFolded(replaceEvent(prev.items, updated)) } : prev));
     refreshSoon();
     toast.push(message, 'success');
@@ -190,19 +202,21 @@ function Feed({ onSeen }: { onSeen: () => void }) {
 
   /** 404(그사이 지워짐·접근 불가): 닫고 목록을 다시 받는다. */
   function onTagStale(_eventId: string, message: string) {
+    if (editingRef.current === null) return; // 이미 event.deleted 로 닫고 알렸다 (검토 N2)
     setEditing(null);
     toast.push(message, 'error');
     void refresh();
   }
 
   /**
-   * 지워진 카드를 바로 빼고 다시 받는다 (내 삭제의 204·404, SSE event.deleted 공용). 먼저 시작된 재조회는 순번을 올려
-   * 버린다 — 삭제 전 목록이 늦게 와 카드를 되살리지 않게(onTagDone 과 같은 이유). 재조회가 함께 지워진 카드(같은 체류·
-   * 접힌 도착)와 빈 자리를 맞춘다. 지운 id 는 기억하지 않는다 — 기기가 다시 보내 event.created 로 돌아온 카드는
-   * 재조회로 다시 나타났다가 다음 event.deleted 에서 빠진다(계약: 두 신호를 순서대로 처리).
+   * 지워진 카드를 바로 빼고 다시 받는다 (내 삭제의 204·404, SSE event.deleted 공용). 먼저 시작된 재조회는 버리고
+   * (삭제 전 목록이 늦게 와 카드를 되살리지 않게 — onTagDone 과 같은 이유) 진행 중인 더 보기에는 지워진 id 를 적어 둔다
+   * (guard.noteDeleted). 재조회가 함께 지워진 카드(같은 체류·접힌 도착)와 빈 자리를 맞춘다. 지운 id 는 기억하지 않는다 —
+   * 기기가 다시 보내 event.created 로 돌아온 카드는 재조회로 다시 나타났다가 다음 event.deleted 에서 빠진다(계약: 두 신호를
+   * 순서대로 처리).
    */
   function dropEvents(eventIds: readonly string[]) {
-    seq.current++;
+    guard.noteDeleted(eventIds);
     setFeed((prev) => (prev.status === 'ready' ? { ...prev, items: hideFolded(removeEvents(prev.items, eventIds)) } : prev));
     refreshSoon();
   }
@@ -211,20 +225,25 @@ function Feed({ onSeen }: { onSeen: () => void }) {
     setDeleting(null);
     dropEvents([eventId]);
     toast.push(message, tone);
+    // SSE 가 끊겨 있으면 event.deleted 가 오지 않는다 → 안 읽음 수를 직접 다시 받는다 (검토 N4)
+    onSeenRef.current();
   }
 
-  // 다른 탭·기기(또는 이 탭의 요청)가 지운 이벤트. 열려 있던 대화상자는 카드와 함께 사라져 재생이 멈춘다(HLS·클립 모두).
-  // 확인 창(deleting)은 건드리지 않는다 — 내 요청의 신호가 응답보다 먼저 올 수 있고, 이미 지워진 것을 지워도 204 다.
+  // 다른 탭·기기(또는 이 탭의 요청)가 지운 이벤트. 닫을 창은 lib/eventDelete.ts dialogsAfterDelete — 열려 있던 대화상자는
+  // 재생(HLS·클립)과 함께 닫히고, 확인 창(deleting)은 건드리지 않는다.
   useStreamSignal((signal) => {
     if (signal.name !== 'event.deleted') return;
     const ids = deletedEventIds(signal.data);
-    const watching = (openId !== null && ids.includes(openId)) || (editing !== null && ids.includes(editing.eventId));
-    if (openId !== null && ids.includes(openId)) {
+    const after = dialogsAfterDelete({ openId, editingId: editingRef.current?.eventId ?? null }, ids);
+    if (after.closeOpen && openId !== null) {
       setOpenId(null);
       focusEventCard(openId);
     }
-    if (editing !== null && ids.includes(editing.eventId)) setEditing(null);
-    if (watching) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
+    if (after.closeEditing) {
+      editingRef.current = null;
+      setEditing(null);
+    }
+    if (after.notify) toast.push(EVENT_DELETED_ELSEWHERE, 'info');
     dropEvents(ids);
   });
 

@@ -3,7 +3,7 @@ import { eventApi } from '../api/endpoints';
 import type { FeedEvent } from '../api/types';
 import { Dialog } from '../components/Dialog';
 import { FormMessage } from '../components/ui';
-import { DELETE_SHARED_NOTE, deleteCascadeNote, requestDelete } from '../lib/eventDelete';
+import { deleteConfirmText, requestDelete } from '../lib/eventDelete';
 import { focusEventCard } from '../lib/focusCard';
 import { formatDateTime } from '../lib/format';
 import { useSingleFlight } from '../lib/useSingleFlight';
@@ -14,7 +14,7 @@ import { useSingleFlight } from '../lib/useSingleFlight';
  * - 되돌릴 수 없다 → 반드시 확인 단계. 처음 포커스는 [취소] — Enter 연타로 지워지지 않게.
  * - 삭제는 useSingleFlight 잠금 — 연타해도 DELETE 1건.
  * - 결과 분기는 lib/eventDelete.ts requestDelete: 204(이미 지운 이벤트도 204)·404 → 닫고 화면이 그 카드를 뺀다(onDone),
- *   409·그 밖의 오류는 창 안에 텍스트로(서버 detail 은 보여 주지 않는다, 6.7). 함께 지워진 카드(같은 체류·접힌 도착)는
+ *   409(지금은 지울 수 없음)·그 밖의 오류는 창 안에 텍스트로(서버 detail 은 보여 주지 않는다, 6.7). 함께 지워진 카드(같은 체류·접힌 도착)는
  *   SSE event.deleted 와 재조회가 뺀다 — 응답에는 본문이 없다.
  * - 대상 이벤트는 열 때의 값을 들고 있다 — 그사이 재조회·event.deleted 로 목록이 바뀌어도 창은 그대로이고,
  *   이미 지워진 이벤트를 다시 지워도 서버는 204 다.
@@ -31,7 +31,7 @@ export function EventDeleteDialog({ event, onClose, onDone }: Props) {
   /** retry = 다시 누를 수 있는 실패. 실패 뒤 포커스를 어디에 둘지 정한다 */
   const [error, setError] = useState<{ message: string; retry: boolean } | null>(null);
   const { busy, run } = useSingleFlight();
-  const cascade = deleteCascadeNote(event);
+  const text = deleteConfirmText(event);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
@@ -67,8 +67,7 @@ export function EventDeleteDialog({ event, onClose, onDone }: Props) {
       </p>
       {event.description ? <p className="evd__desc">{event.description}</p> : null}
       <p className="dialog__text">
-        이 이벤트의 영상·대표 사진·고친 설명이 지워지며 <strong>되돌릴 수 없습니다.</strong>
-        {cascade ? <> {cascade}</> : null} {DELETE_SHARED_NOTE}
+        {text.what} 지워지며 <strong>되돌릴 수 없습니다.</strong> {text.notes.join(' ')}
       </p>
       {error ? <FormMessage tone="error">{error.message}</FormMessage> : null}
       <div className="dialog__actions">

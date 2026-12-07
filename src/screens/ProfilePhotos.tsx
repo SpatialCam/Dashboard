@@ -15,8 +15,9 @@ import {
   canEditCrop,
   CROP_PINS_NOTE,
   cropDoneMessage,
+  DETACH_NO_PHOTO_NOTE,
   LAST_PHOTO_NOTE,
-  PHOTO_DONE,
+  photoDoneMessage,
   photoFailure,
   pinAction,
   type PhotoMutation,
@@ -64,8 +65,11 @@ export function ProfilePhotos({ profile, onChanged }: Props) {
   const data = photos.state.status === 'ready' ? photos.state.data : undefined;
 
   // 빼기·대표 변경(profile.changed — kind detached·snapshot 포함, kind 는 보지 않는다), 사진 저장(unknown.updated),
-  // 연결될 때마다, 서명 링크 만료 전 주기적으로 다시 받는다.
-  useStreamRefresh(['profile.changed', 'unknown.updated'], () => void photos.reload(), { intervalMs: SIGNED_URL_REFRESH_MS });
+  // 연결될 때마다, 서명 링크 만료 전 주기적으로 다시 받는다. 이벤트 삭제(event.deleted)도: 합쳐진 감지의 카드를 지우면
+  // 그 얼굴 사진이 지워져 이 목록에 사진 없는 항목(snapshotUrl null)으로 남는다 — 어느 id 인지 가리지 않고 다시 받는다.
+  useStreamRefresh(['profile.changed', 'unknown.updated', 'event.deleted'], () => void photos.reload(), {
+    intervalMs: SIGNED_URL_REFRESH_MS,
+  });
 
   // 빼기 성공 뒤의 재조회는 그 전 요청을 취소하므로(useResource), 새로 온 목록은 빼기 이후의 서버 상태다
   useEffect(() => {
@@ -160,7 +164,7 @@ export function ProfilePhotos({ profile, onChanged }: Props) {
           onExpired={photos.reloadSoon}
           onClose={() => close(true)}
           onDone={(action, note) => {
-            toast.push(note?.message ?? PHOTO_DONE[action], note?.tone ?? 'success');
+            toast.push(note?.message ?? photoDoneMessage(action, current), note?.tone ?? 'success');
             if (action === 'detach') {
               const id = current.eventId;
               setHidden((prev) => new Set(prev).add(id));
@@ -262,9 +266,13 @@ function PhotoManageDialog({ profile, photo: livePhoto, count: liveCount, onExpi
   if (step === 'confirm') {
     return (
       <Dialog title={`이 사진을 ‘${profile.name}’에서 뺄까요?`} onClose={() => backToView('detach')} busy={busy}>
-        <p className="dialog__text">
-          이 사진은 <strong>‘후보’ 탭으로 돌아갑니다.</strong> 엣지 카메라의 인식 정보도 남은 사진으로 다시 만들어집니다.
-        </p>
+        {photo.snapshotUrl ? (
+          <p className="dialog__text">
+            이 사진은 <strong>‘후보’ 탭으로 돌아갑니다.</strong> 엣지 카메라의 인식 정보도 남은 사진으로 다시 만들어집니다.
+          </p>
+        ) : (
+          <p className="dialog__text">{DETACH_NO_PHOTO_NOTE} 엣지 카메라의 인식 정보도 남은 사진으로 다시 만들어집니다.</p>
+        )}
         {photo.representative ? (
           <p className="dialog__text">지금 대표 사진입니다. 빼면 대표 사진이 다른 사진으로 바뀝니다.</p>
         ) : null}

@@ -8,10 +8,11 @@ import { SignedImage } from '../components/SignedImage';
 import { useToast } from '../components/Toasts';
 import { EmptyState, ErrorState, FormMessage, Spinner } from '../components/ui';
 import { shortLocalId, similarGroups } from '../lib/candidates';
+import { deletedEventIds, withoutEventIds } from '../lib/eventDelete';
 import { formatDateTime } from '../lib/format';
 import { useResource } from '../lib/useResource';
 import { useSingleFlight } from '../lib/useSingleFlight';
-import { useStreamRefresh } from '../realtime/StreamContext';
+import { useStreamRefresh, useStreamSignal } from '../realtime/StreamContext';
 import {
   MAX_NAME_LENGTH,
   mutationFailure,
@@ -64,12 +65,33 @@ function Candidates() {
   });
   useStreamRefresh(['profile.changed'], () => void profiles.reload());
 
-  const list = unknowns.state.status === 'ready' ? unknowns.state.data : null;
+  /**
+   * 이벤트 삭제로 사라진 후보(후보의 eventId = 그 감지 이벤트의 id) — 다음 목록이 올 때까지 바로 숨긴다. 새 목록이 오면 비운다.
+   * 피드에서 감지 카드를 지우면 그 얼굴 사진과 후보가 같이 지워진다(등록·붙이기·장면 요청은 404).
+   */
+  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
+  const loaded = unknowns.state.status === 'ready' ? unknowns.state.data : null;
+  useEffect(() => {
+    setGone((prev) => (prev.size === 0 ? prev : new Set()));
+  }, [loaded]);
+  useStreamSignal((signal) => {
+    if (signal.name !== 'event.deleted') return;
+    const ids = deletedEventIds(signal.data);
+    if (ids.length === 0) return;
+    setGone((prev) => new Set([...prev, ...ids]));
+    // 바로 다시 받는다 — 먼저 시작된 요청은 취소되므로(useResource) 새 목록은 삭제 뒤의 서버 상태다. 다른 사람의 이벤트
+    // id 여도 한 번 더 받을 뿐이다(모르는 id 는 목록에서 빠지는 것이 없다).
+    void unknowns.reload();
+  });
+
+  // 숨긴 것을 뺀 목록 하나로 카드·선택·크게 보기·비슷한 후보 묶음을 모두 그린다 — 지워진 후보를 가리키는 제안은
+  // pickSimilar 가 목록에 없는 대상으로 보고 무시한다
+  const list = useMemo(() => (loaded ? withoutEventIds(loaded, gone) : null), [loaded, gone]);
   const byId = useMemo(() => new Map((list ?? []).map((u) => [u.eventId, u])), [list]);
   // 같은 localId 가 여러 사람에게 있을 수 있다(옛 엣지는 재시작마다 번호 재사용) → localId 만으로 찾지 않고 서버가 고른
   // 행(targetEventId, 구 서버면 같은 as-of 규칙)을 쓰고, 그 연결을 양방향 이웃으로 묶는다 (lib/candidates.ts)
   const groups = useMemo(() => similarGroups(list ?? []), [list]);
-  // 그사이 이름이 붙어 목록에서 빠지면 undefined → 대화상자가 닫힌다
+  // 그사이 이름이 붙거나 지워져 목록에서 빠지면 undefined → 대화상자가 닫힌다
   const viewed = viewing !== null ? byId.get(viewing) : undefined;
 
   // 다른 화면에서 등록돼 목록에서 빠진 후보는 선택에서도 뺀다
@@ -141,14 +163,16 @@ function Candidates() {
     body = <Spinner />;
   } else if (unknowns.state.status === 'error') {
     body = <ErrorState message={unknowns.state.message} onRetry={() => void unknowns.reload()} />;
-  } else if (unknowns.state.data.length === 0) {
+  } else if (!list || list.length === 0) {
     body = (
       <EmptyState title="이름을 붙일 후보가 없습니다">
         카메라가 처음 보는 사람을 감지하면 여기에 나타납니다. 이 화면을 열어 두면 바로 갱신됩니다.
       </EmptyState>
     );
   } else {
-    const data = unknowns.state.data;
+    const data = list;
+    // "최근 N명까지" 안내는 서버가 준 개수로 판단한다 — 방금 숨긴 카드 때문에 사라지지 않게
+    const capped = unknowns.state.data.length >= LIST_LIMIT;
     body = (
       <>
         <RefreshError message={unknowns.state.refreshError} onRetry={() => void unknowns.reload()} />
@@ -183,7 +207,7 @@ function Candidates() {
             );
           })}
         </ul>
-        {data.length >= LIST_LIMIT ? (
+        {capped ? (
           <p className="muted list-note">최근 감지된 {LIST_LIMIT}명까지 보여 줍니다. 이름을 붙이면 다음 후보가 나타납니다.</p>
         ) : null}
       </>
@@ -232,7 +256,8 @@ function Candidates() {
         />
       ) : null}
 
-      {dialog?.kind === 'register' ? (
+      {/* 선택한 후보가 모두 사라지면(다른 곳에서 등록·삭제) 대화상자도 닫힌다 — 0개로 보내면 400 */}
+      {dialog?.kind === 'register' && selected.length > 0 ? (
         <RegisterDialog
           ids={selected}
           onClose={() => setDialog(null)}
@@ -240,7 +265,7 @@ function Candidates() {
           onStale={onStale}
         />
       ) : null}
-      {dialog?.kind === 'attach' ? (
+      {dialog?.kind === 'attach' && selected.length > 0 ? (
         <AttachDialog
           ids={selected}
           targets={attachTargets}

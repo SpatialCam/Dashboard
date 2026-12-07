@@ -97,6 +97,18 @@ export const PHOTO_DONE: Record<PhotoMutation, string> = {
 };
 
 /**
+ * 사진 없는 항목(snapshotUrl null)을 뺄 때의 안내. 감지 이벤트를 지워 얼굴 사진이 지워진 항목은 빼도 후보 목록으로
+ * 돌아오지 않는다(서버 b994f81). 서명 실패로 잠깐 링크가 없는 경우와 화면에서 구분할 수 없어 "지워진 사진이라면" 으로 쓴다.
+ */
+export const DETACH_NO_PHOTO_NOTE = '사진이 없는 항목입니다. 사진이 지워진 감지라면 빼도 ‘후보’ 탭으로 돌아오지 않습니다.';
+
+/** 성공 토스트 — 사진 없는 항목을 뺐으면 "후보 탭에서 다시 볼 수 있다" 고 말하지 않는다. */
+export function photoDoneMessage(action: PhotoMutation, photo: Pick<ProfileUnknown, 'snapshotUrl'>): string {
+  if (action === 'detach' && !photo.snapshotUrl) return '사진 없는 항목을 이 사람에서 뺐습니다.';
+  return PHOTO_DONE[action];
+}
+
+/**
  * "보일 부분 바꾸기" 버튼을 보일까: 지금 대표 사진이고 사진 파일이 있을 때만 (사용자 결정 c — 대표 지정 뒤 별도 버튼).
  * 자동으로 고른 대표에도 보인다 — 저장하면(PUT) 그 사진이 대표로 고정된다(CROP_PINS_NOTE 로 미리 알린다).
  */

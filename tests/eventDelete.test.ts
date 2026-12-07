@@ -3,13 +3,27 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { ApiError, NetworkError } from '../src/api/client.ts';
 import { eventApi } from '../src/api/endpoints.ts';
-import type { FeedEvent, SearchItem } from '../src/api/types.ts';
+import type { FeedEvent, SearchItem, Unknown } from '../src/api/types.ts';
+import { pickSimilar, similarGroups } from '../src/lib/candidates.ts';
+import {
+  DETACH_NO_PHOTO_NOTE,
+  PHOTO_DONE,
+  photoDoneMessage,
+  photoFailure,
+  pinAction,
+  PROBLEM_SNAPSHOT_UNAVAILABLE,
+} from '../src/lib/profilePhotos.ts';
 import {
   DELETE_SHARED_NOTE,
   deleteCascadeNote,
+  deleteConfirmText,
   deletedEventIds,
   deleteFailure,
+  DETECTION_CANDIDATE_NOTE,
+  DETECTION_MERGED_NOTE,
+  detectionNote,
   dialogsAfterDelete,
+  withoutEventIds,
   EVENT_DELETE_BLOCKED,
   EVENT_DELETE_GONE,
   EVENT_DELETED,
@@ -46,8 +60,84 @@ describe('isDeletable — 종류 조건 한 곳', () => {
     for (const type of ['LOITERING', 'FALL', 'TRANSIT', 'UNRECOGNIZED']) assert.equal(isDeletable(type), true, type);
   });
 
-  test('UNKNOWN_DETECTED 는 서버가 아직 409 → 버튼을 내지 않는다', () => {
-    assert.equal(isDeletable('UNKNOWN_DETECTED'), false);
+  test('처음 보는 사람 감지(UNKNOWN_DETECTED)도 버튼을 낸다 — 서버 b994f81 부터', () => {
+    assert.equal(isDeletable('UNKNOWN_DETECTED'), true);
+  });
+});
+
+describe('감지 카드 확인 창 문구', () => {
+  const detected = { type: 'UNKNOWN_DETECTED', arrivedVia: null };
+
+  test('이름 없는 감지 → 후보에서 사라지고 한동안 다시 안 나온다', () => {
+    assert.equal(detectionNote({ ...detected, personName: null }), DETECTION_CANDIDATE_NOTE);
+    assert.ok(DETECTION_CANDIDATE_NOTE.includes('후보') && DETECTION_CANDIDATE_NOTE.includes('한동안'));
+  });
+
+  test('이미 사람에 합쳐진 감지(이름이 풀림) → 인식 정보는 사람을 지워야 지워진다', () => {
+    assert.equal(detectionNote({ ...detected, personName: '엄마' }), DETECTION_MERGED_NOTE);
+    assert.ok(DETECTION_MERGED_NOTE.includes('사람을 지워야'));
+  });
+
+  test('다른 종류에는 붙지 않는다', () => {
+    assert.equal(detectionNote({ type: 'FALL', personName: '엄마' }), null);
+    assert.equal(detectionNote({ type: 'LOITERING', personName: null }), null);
+  });
+
+  test('본문: 감지는 얼굴 사진이 지워진다고 말하고 영상 안내는 붙이지 않는다', () => {
+    const text = deleteConfirmText({ ...detected, personName: null });
+    assert.ok(text.what.includes('얼굴 사진'));
+    assert.deepEqual(text.notes, [DETECTION_CANDIDATE_NOTE]);
+  });
+
+  test('본문: 그 밖의 종류는 지금까지와 같다 (체류는 함께 지워지는 카드 + 같이 쓰는 영상)', () => {
+    const fall = deleteConfirmText({ type: 'FALL', arrivedVia: null, personName: '엄마' });
+    assert.ok(fall.what.includes('영상'));
+    assert.deepEqual(fall.notes, [DELETE_SHARED_NOTE]);
+    const stay = deleteConfirmText({ type: 'LOITERING', arrivedVia: null, personName: null });
+    assert.equal(stay.notes.length, 2);
+    assert.ok((stay.notes[0] ?? '').includes('함께 삭제'));
+    assert.equal(stay.notes[1], DELETE_SHARED_NOTE);
+  });
+});
+
+describe('event.deleted → 후보 화면·합쳐진 사진', () => {
+  const cand = (eventId: string, suggestion: Unknown['suggestion'] = null): Unknown => ({
+    eventId,
+    cameraId: 'cam-1',
+    localId: `local-${eventId}`,
+    detectedAt: '2026-12-07T00:00:00Z',
+    snapshotUrl: null,
+    suggestion,
+  });
+
+  test('지워진 감지의 후보 카드를 뺀다', () => {
+    const list = [cand('a'), cand('b'), cand('c')];
+    assert.deepEqual(withoutEventIds(list, ['b']).map((u) => u.eventId), ['a', 'c']);
+    assert.deepEqual(withoutEventIds(list, new Set(['a', 'c'])).map((u) => u.eventId), ['b']);
+  });
+
+  test('모르는 id·빈 목록이면 받은 배열 그대로 (다시 그리지 않는다)', () => {
+    const list = [cand('a')];
+    assert.equal(withoutEventIds(list, ['stay-1', 'fall-2']), list);
+    assert.equal(withoutEventIds(list, []), list);
+  });
+
+  test('"혹시 이 사람?" 제안이 지워진 후보를 가리키면 무시한다', () => {
+    const to = (target: string) => ({ profileId: 'x', name: null, localId: 'local-a', score: 0.6, targetEventId: target });
+    const list = [cand('b', to('a')), cand('a')];
+    assert.equal(pickSimilar(list[0]!, list)?.eventId, 'a');
+    const after = withoutEventIds(list, ['a']);
+    assert.equal(pickSimilar(after[0]!, after), null);
+    assert.deepEqual(similarGroups(after).get('b'), []);
+  });
+
+  test('합쳐진 사진: 사진 없는 항목은 대표로 고를 수 없고(버튼 없음·409 문구), 빼도 후보로 돌아온다고 말하지 않는다', () => {
+    assert.equal(pinAction({ representative: false, snapshotUrl: null }, false).kind, 'note');
+    assert.equal(photoFailure('pin', 409, 3, PROBLEM_SNAPSHOT_UNAVAILABLE)?.close, false);
+    assert.ok(DETACH_NO_PHOTO_NOTE.includes('돌아오지 않습니다'));
+    assert.ok(!photoDoneMessage('detach', { snapshotUrl: null }).includes('후보'));
+    assert.equal(photoDoneMessage('detach', { snapshotUrl: 'https://x/s.jpg' }), PHOTO_DONE.detach);
+    assert.equal(photoDoneMessage('pin', { snapshotUrl: null }), PHOTO_DONE.pin);
   });
 });
 
@@ -242,9 +332,10 @@ describe('requestDelete — 확인 창 [삭제] 의 결과', () => {
     assert.deepEqual(result, { kind: 'done', message: EVENT_DELETE_GONE, tone: 'error' });
   });
 
-  test('409 → 창 안에 안내, 다시 눌러도 같다', async () => {
+  test('409 → 창 안에 "지금은 지울 수 없음", 다시 누를 수 있다 (합쳐지는 중이었으면 다시 보내면 된다)', async () => {
     const result = await requestDelete(async () => Promise.reject(new ApiError(409, 'x')), 'ev-1');
-    assert.deepEqual(result, { kind: 'form', message: EVENT_DELETE_BLOCKED, retry: false });
+    assert.deepEqual(result, { kind: 'form', message: EVENT_DELETE_BLOCKED, retry: true });
+    assert.ok(EVENT_DELETE_BLOCKED.includes('다시 시도'));
   });
 
   test('네트워크·5xx → 창 안에 오류, 다시 누를 수 있다. 서버 detail 은 보여 주지 않는다', async () => {
